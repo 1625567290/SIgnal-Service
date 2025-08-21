@@ -21,6 +21,11 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, 
                    allow_headers=["*"])
 
 
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "timestamp": datetime.now().isoformat()}
+
+
 def calculate_risk_module(
         account_equity: float, risk_ratio: float,
         signal_info: dict, instrument_properties: dict
