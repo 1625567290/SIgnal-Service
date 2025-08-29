@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 
 
-def compute_atr(df: pd.DataFrame, period: int = 10, use_sma: bool = False) -> pd.Series:
+def compute_atr(df: pd.DataFrame, period: int = 20, use_sma: bool = False) -> pd.Series:
     """
     计算 ATR(平均真实波幅)。输入 df 需包含列: 'High','Low','Close'
     """
@@ -22,7 +22,7 @@ def compute_atr(df: pd.DataFrame, period: int = 10, use_sma: bool = False) -> pd
     return atr
 
 
-def supertrend(df: pd.DataFrame, atr_period: int = 10, multiplier: float = 3.0, use_sma: bool = False) -> pd.DataFrame:
+def supertrend(df: pd.DataFrame, atr_period: int = 20, multiplier: float = 5.0, use_sma: bool = False) -> pd.DataFrame:
     """
     计算超级趋势指标。输入 df 需包含列: 'High','Low','Close'
     输出列: 'Supertrend'(1/-1), 'UpperBand', 'LowerBand', 'Signal'(Bullish/Bearish)

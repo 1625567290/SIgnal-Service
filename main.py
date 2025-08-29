@@ -206,8 +206,8 @@ def post_risk_position(request: RiskPositionRequest):
 
 class SupertrendRequest(BaseModel):
     kline_data: List[KlineData]
-    atr_period: int = 10
-    multiplier: float = 3.0
+    atr_period: int = 20
+    multiplier: float = 5.0
     use_sma: bool = False
 
 
