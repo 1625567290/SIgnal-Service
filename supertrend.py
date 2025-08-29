@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 
 
-def compute_atr(df: pd.DataFrame, period: int = 10, use_sma: bool = False) -> pd.Series:
+def compute_atr(df: pd.DataFrame, period: int = 20, use_sma: bool = False) -> pd.Series:
     """
     计算 ATR(平均真实波幅)。输入 df 需包含列: 'High','Low','Close'
     """
