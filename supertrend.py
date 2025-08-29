@@ -68,8 +68,8 @@ def supertrend(df: pd.DataFrame, atr_period: int = 10, multiplier: float = 3.0, 
 
 def classify_latest_supertrend(
     kline_df: pd.DataFrame,
-    atr_period: int = 10,
-    multiplier: float = 3.0,
+    atr_period: int = 20,
+    multiplier: float = 5.0,
     use_sma: bool = False
 ) -> dict:
     """
