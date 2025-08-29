@@ -2,6 +2,7 @@
 
 import pandas as pd
 import numpy as np
+from typing import Optional
 
 import pandas as pd
 import numpy as np
@@ -287,7 +288,7 @@ def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd
 def scan_signals(
     kline_data: pd.DataFrame,
     period_atr: int = 20,
-    signal_window: int | None = None,
+    signal_window: Optional[int] = None,
     max_signals: int = 3
 ) -> list:
     """
