@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from collections import defaultdict
 
 from kline_signal_detector import scan_signals
+from supertrend import classify_latest_supertrend
 from risk_calculator import calculate_position_size
 from pydantic import BaseModel
 from typing import List
@@ -201,87 +202,18 @@ def post_risk_position(request: RiskPositionRequest):
     return result
 
 
-# ==================== 趋势雷达分析模块 ====================
+# ==================== 超级趋势(替换原趋势雷达) ====================
 
-def extract_window_features(prices: np.ndarray) -> dict:
-    """提取窗口特征用于趋势分类"""
-    y = np.asarray(prices).astype(float)
-    n = len(y)
-    
-    # 线性拟合
-    if n < 2:
-        return {"slope": 0.0, "r2": 0.0, "net_ret": 0.0, "zero_crossings": 0, "volatility_ratio": 1e9}
-    
-    x = np.arange(n).astype(float)
-    a, b = np.polyfit(x, y, 1)
-    yhat = a * x + b
-    ss_res = np.sum((y - yhat) ** 2)
-    ss_tot = np.sum((y - np.mean(y)) ** 2)
-    r2 = 1 - ss_res / ss_tot if ss_tot != 0 else 0.0
-    resid_std = float(np.sqrt(ss_res / max(1, n - 2)))
-    
-    # 其他特征
-    mean_p = float(np.mean(y)) if len(y) > 0 else 0.0
-    net_ret = float((y[-1] - y[0]) / mean_p) if mean_p != 0 else 0.0
-    slope_norm = float(a / mean_p) if mean_p != 0 else 0.0
-    
-    # 穿零次数
-    detrended = y - yhat
-    s = np.sign(detrended)
-    for i in range(1, len(s)):
-        if s[i] == 0:
-            s[i] = s[i-1]
-    zero_crossings = int(np.sum(s[1:] * s[:-1] < 0))
-    
-    volatility_ratio = float(resid_std / (abs(a) * n) if (abs(a) * n) > 1e-12 else 1e9)
-    
-    return {
-        "slope": float(a),
-        "slope_norm": slope_norm,
-        "r2": float(r2),
-        "net_ret": net_ret,
-        "zero_crossings": zero_crossings,
-        "volatility_ratio": volatility_ratio,
-        "mean_price": mean_p
-    }
-
-
-def classify_trend(features: dict) -> str:
-    """基于特征进行趋势分类"""
-    r2 = features['r2']
-    slope_norm = features['slope_norm']
-    net = features['net_ret']
-    zc = features['zero_crossings']
-    volr = features['volatility_ratio']
-    
-    # 强振荡检测
-    if (zc >= 5) or (volr >= 2.0):
-        if net >= 0.01:
-            return 'osc_up'
-        elif net <= -0.01:
-            return 'osc_down'
-        else:
-            return 'osc_neutral'
-    
-    # 趋势检测
-    if (r2 >= 0.65) and (abs(slope_norm) >= 0.0015):
-        return 'bullish' if slope_norm > 0 else 'bearish'
-    
-    # 弱方向振荡
-    if net >= 0.004:
-        return 'osc_up'
-    if net <= -0.004:
-        return 'osc_down'
-    return 'osc_neutral'
-
-
-class TrendRadarRequest(BaseModel):
+class SupertrendRequest(BaseModel):
     kline_data: List[KlineData]
-    window_size: int = 30
+    atr_period: int = 10
+    multiplier: float = 3.0
+    use_sma: bool = False
+
 
 @app.post("/api/trend-radar")
-def post_trend_radar(request: TrendRadarRequest):
-    """趋势雷达分析API"""
+def post_trend_radar(request: SupertrendRequest):
+    """超级趋势分析API（已替换原TLR趋势雷达）。输入 H/L/C，输出 Bullish 或 Bearish。"""
     # 将传入的K线数据转换为DataFrame
     kline_data_list = []
     for kline in request.kline_data:
@@ -293,67 +225,43 @@ def post_trend_radar(request: TrendRadarRequest):
             'close': kline.close,
             'volume': kline.volume
         })
-    
+
     kline_df = pd.DataFrame(kline_data_list)
     kline_df.set_index('timestamp', inplace=True)
-    close_prices = kline_df['close'].values
-    
-    # 分析最近N根K线
-    window_size = request.window_size
-    if len(close_prices) < window_size:
-        return {"error": f"数据量不足，需要至少{window_size}根K线"}
-    
-    recent_prices = close_prices[-window_size:]
-    features = extract_window_features(recent_prices)
-    trend_label = classify_trend(features)
-    
-    # 中文标签映射
-    label_mapping = {
-        'bullish': '明确看多',
-        'bearish': '明确看空', 
-        'osc_up': '振荡看多',
-        'osc_down': '振荡看空',
-        'osc_neutral': '振荡中性'
-    }
-    
-    # 生成分析报告
-    trend_report = f"""
-### **趋势雷达分析报告**
+    if len(kline_df) < request.atr_period + 1:
+        return {"error": f"数据量不足，至少需要 {request.atr_period + 1} 根K线以计算ATR"}
+
+    result = classify_latest_supertrend(
+        kline_df,
+        atr_period=request.atr_period,
+        multiplier=request.multiplier,
+        use_sma=request.use_sma
+    )
+
+    if 'error' in result:
+        return result
+
+    cn_map = {"Bullish": "明确看多", "Bearish": "明确看空"}
+    analysis = f"""
+### **超级趋势分析报告**
 **分析时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-**分析周期**: 最近{window_size}根K线
+**参数**: ATR周期={request.atr_period}, 乘数={request.multiplier}
 
 #### **趋势判断结果**
-- **综合判断**: {label_mapping.get(trend_label, trend_label)}
-- **置信度评分**: {features['r2']*10:.1f}/10.0
-
-#### **技术指标详情**
-- **线性斜率**: {features['slope']:.6f}
-- **归一化斜率**: {features['slope_norm']:.6f}
-- **拟合度(R²)**: {features['r2']:.4f}
-- **净收益率**: {features['net_ret']:.2%}
-- **振荡强度**: {features['zero_crossings']}次穿零
-- **波动比率**: {features['volatility_ratio']:.2f}
-
-#### **交易建议**
+- **综合判断**: {cn_map.get(result['trend_label'], result['trend_label'])}
+- **最新收盘价**: {result['latest_close']:.4f}
+- **上轨/下轨**: {result['upper_band']} / {result['lower_band']}
 """
-    
-    if trend_label == 'bullish':
-        trend_report += "- **建议**: 考虑做多机会，关注回调买入点\n- **风险**: 注意突破失败的反转风险"
-    elif trend_label == 'bearish':
-        trend_report += "- **建议**: 考虑做空机会，关注反弹卖出点\n- **风险**: 注意突破失败的反转风险"
-    elif trend_label == 'osc_up':
-        trend_report += "- **建议**: 震荡上行，可逢低买入\n- **风险**: 注意震荡区间突破"
-    elif trend_label == 'osc_down':
-        trend_report += "- **建议**: 震荡下行，可逢高卖出\n- **风险**: 注意震荡区间突破"
-    else:
-        trend_report += "- **建议**: 趋势不明，观望为主\n- **风险**: 等待明确信号再入场"
-    
+
     return {
-        "trend_label": trend_label,
-        "trend_label_cn": label_mapping.get(trend_label, trend_label),
-        "confidence_score": round(features['r2'] * 10, 1),
-        "features": features,
-        "analysis_report": trend_report,
+        "trend_label": result['trend_label'],
+        "trend_label_cn": cn_map.get(result['trend_label'], result['trend_label_cn']),
+        "upper_band": result['upper_band'],
+        "lower_band": result['lower_band'],
+        "latest_close": result['latest_close'],
+        "atr_period": request.atr_period,
+        "multiplier": request.multiplier,
+        "analysis_report": analysis,
         "timestamp": datetime.now().isoformat()
     }
 

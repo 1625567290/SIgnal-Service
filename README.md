@@ -25,7 +25,7 @@ SignalService/
 ├── kline_signal_detector.py    # K线信号检测引擎
 ├── risk_calculator.py          # 风险管理模块
 ├── index.html                  # 前端界面
-├── TLR趋势雷达.py              # 趋势分类分析工具
+├── supertrend.py               # 超级趋势分析模块（替代原TLR趋势雷达）
 ├── 全斗焕支撑阻力位计算.py      # 支撑阻力位计算工具
 └── README.md                   # 项目文档
 ```
@@ -111,35 +111,34 @@ SignalService 提供三个核心分析接口：
 }
 ```
 
-#### 2. POST `/api/trend-radar` - 趋势雷达分析
+#### 2. POST `/api/trend-radar` - 超级趋势分析（替代原TLR）
 
-接收K线数据进行趋势分析，返回：
-- 趋势分类（看多/看空/振荡等）
-- 置信度评分
-- 技术指标详情
-- 交易建议
+接收K线数据（需包含高/低/收）进行超级趋势分析，返回：
+- 趋势分类（二选一）：Bullish(多头) 或 Bearish(空头)
+- 最新收盘价、上轨/下轨（若可用）
+- 分析报告
 
 **请求参数：**
 ```json
 {
   "kline_data": [...],
-  "window_size": 30
+  "atr_period": 10,
+  "multiplier": 3.0,
+  "use_sma": false
 }
 ```
 
 **响应示例：**
 ```json
 {
-  "trend_label": "bullish",
+  "trend_label": "Bullish",
   "trend_label_cn": "明确看多",
-  "confidence_score": 8.2,
-  "features": {
-    "slope": 0.145672,
-    "r2": 0.8234,
-    "net_ret": 0.0456,
-    "zero_crossings": 2
-  },
-  "analysis_report": "### 趋势雷达分析报告\n...",
+  "upper_band": 101.23,
+  "lower_band": 98.45,
+  "latest_close": 100.52,
+  "atr_period": 10,
+  "multiplier": 3.0,
+  "analysis_report": "### 超级趋势分析报告\n...",
   "timestamp": "2024-01-15T10:30:00"
 }
 ```
@@ -193,18 +192,13 @@ SignalService 提供三个核心分析接口：
 
 ## 🛠️ 扩展工具
 
-### 趋势雷达分析
+### 超级趋势分析
 
 ```bash
-python "TLR趋势雷达，最后输出的是五大分类（看多看空等）.py"
+python -c "import pandas as pd; from supertrend import classify_latest_supertrend; print('OK')"
 ```
 
-输出五种趋势分类：
-- `bullish`: 明确上升趋势
-- `bearish`: 明确下降趋势  
-- `osc_up`: 振荡上行
-- `osc_down`: 振荡下行
-- `osc_neutral`: 振荡中性
+输入要求：DataFrame 列包含 `high`、`low`、`close`。输出分类 `Bullish` / `Bearish`。
 
 ### 支撑阻力位计算
 
@@ -270,13 +264,12 @@ instrument_properties = {
 
 这确保了无论止损距离如何变化，每笔交易的最大亏损都控制在预设范围内。
 
-### 趋势分类算法
+### 超级趋势算法说明
 
-基于多维特征的规则引擎：
-- 线性回归斜率与R²
-- 价格振幅与波动比
-- 去趋势后的穿零次数
-- 净收益率
+基于 ATR 的趋势跟踪：
+- 计算 HL2 与 ATR，构建上轨/下轨
+- 多头：价格位于下轨之上；若跌破下轨则翻转为空头
+- 空头：价格位于上轨之下；若突破上轨则翻转为多头
 
 ## 🤝 贡献指南
 
