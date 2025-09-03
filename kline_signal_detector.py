@@ -310,10 +310,8 @@ def scan_signals(
 
     signals_found: list[dict] = []
 
-    for i in range(len(kline_data) - 1, start_index - 1, -1):
-        # 已经收集到足够数量则提前结束
-        if len(signals_found) >= max_signals:
-            break
+    # 正向扫描：从旧到新
+    for i in range(start_index, len(kline_data)):
 
         local_signals: list[dict] = []
 
@@ -385,11 +383,12 @@ def scan_signals(
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 合并到全局结果（保持从新到旧的顺序）
+        # 合并到全局结果（保持只保留最新的 max_signals 个）
         for sig in local_signals:
             signals_found.append(sig)
-            if len(signals_found) >= max_signals:
-                break
+            if len(signals_found) > max_signals:
+                # 仅保留最后 max_signals 条（最新）
+                signals_found = signals_found[-max_signals:]
 
-    # 直接按“从新到旧”的顺序返回（不再按索引排序、也不做类型优先级）
-    return signals_found[:max_signals]
+    # 返回从新到旧的顺序
+    return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=True)
