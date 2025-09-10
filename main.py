@@ -364,6 +364,33 @@ def post_support_resistance(request: SupportResistanceRequest):
         kline_df.set_index('timestamp', inplace=True)
         
         result = calculate_support_resistance(kline_df, bb_period=request.bb_period)
+
+        # === 新增: 基于 ATR(5) 的“新高阻力位”计算 ===
+        def _atr(series_df: pd.DataFrame, period: int) -> pd.Series:
+            high_low = series_df['high'] - series_df['low']
+            high_prev_close = (series_df['high'] - series_df['close'].shift(1)).abs()
+            low_prev_close = (series_df['low'] - series_df['close'].shift(1)).abs()
+            tr = pd.concat([high_low, high_prev_close, low_prev_close], axis=1).max(axis=1)
+            return tr.ewm(span=period, adjust=False).mean()
+
+        if len(kline_df) >= 6:  # 至少 5+1 根
+            atr5 = _atr(kline_df, period=5)
+            last_atr5 = float(atr5.iloc[-1]) if not pd.isna(atr5.iloc[-1]) else None
+            y_close = float(kline_df['close'].iloc[-2])
+            if last_atr5 is not None:
+                res1 = y_close + 0.5 * last_atr5
+                res2 = y_close + 0.886 * last_atr5
+                result["new_high_resistance_from_yesterday_close"] = {
+                    "atr_period": 5,
+                    "yesterday_close": round(y_close, 4),
+                    "atr": round(last_atr5, 4),
+                    "resistance_level_1": round(res1, 4),
+                    "resistance_level_2": round(res2, 4)
+                }
+            else:
+                result["new_high_resistance_from_yesterday_close"] = {"error": "ATR(5) 计算为 NaN"}
+        else:
+            result["new_high_resistance_from_yesterday_close"] = {"error": "数据不足，至少需要 6 根K线"}
         
         if "error" in result:
             return result
@@ -389,6 +416,19 @@ def post_support_resistance(request: SupportResistanceRequest):
         distance = ((result['current_price'] - support) / result['current_price']) * 100
         sr_report += f"- **支撑位{i}**: ${support} (距离当前价格 -{distance:.1f}%)\n"
     
+    # 新增：展示基于 ATR(5) 的新高阻力位
+    nh = result.get("new_high_resistance_from_yesterday_close", {})
+    sr_report += "\n#### **基于ATR(5)的新高阻力位**\n"
+    if "error" in nh:
+        sr_report += f"- {nh['error']}\n"
+    else:
+        sr_report += (
+            f"- **昨日收盘**: ${nh['yesterday_close']}\n"
+            f"- **ATR(5)**: {nh['atr']}\n"
+            f"- **阻力位1 (收盘+0.5*ATR)**: ${nh['resistance_level_1']}\n"
+            f"- **阻力位2 (收盘+0.886*ATR)**: ${nh['resistance_level_2']}\n"
+        )
+
     sr_report += f"""
 #### **布林带指标**
 - **上轨**: ${result['bollinger_upper']}
