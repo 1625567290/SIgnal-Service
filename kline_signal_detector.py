@@ -293,10 +293,9 @@ def scan_signals(
 ) -> list:
     """
     从最新K线向前回溯扫描，返回“最新的 max_signals 个信号”。
-    取消策略优先级：同一根K线上若满足多种形态，将全部记录。
-
-    - 支持限制扫描窗口（signal_window），默认扫描全量。
-    - 始终按时间从新到旧的顺序返回，便于前端直接展示“最新三个信号”。
+    - 避免使用未收线的最后一根K线。
+    - 分型信号的止损逻辑：止损设为第 i+1 根K线的收盘价，信号展示在第 i+1 根。
+    - 取消策略优先级：同一根K线上若满足多种形态，将全部记录。
     """
     if len(kline_data) < period_atr:
         return []
@@ -311,13 +310,14 @@ def scan_signals(
     signals_found: list[dict] = []
 
     # 正向扫描：从旧到新
-    for i in range(start_index, len(kline_data)):
+    # ✅ 改动1：忽略最后一根K线（避免未收线）
+    for i in range(start_index, len(kline_data) - 1):
 
         local_signals: list[dict] = []
 
-        # 1) 孕线突破（从 i 这个母/子线位置向后寻找突破K线）
+        # 1) 孕线突破
         is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
-        if is_ib:
+        if is_ib and breakout_idx < len(kline_data) - 1:  # 确保突破K线不是最后一根
             signal_candle = kline_data.iloc[breakout_idx]
             stop_loss = kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high']
             local_signals.append({
@@ -329,21 +329,21 @@ def scan_signals(
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 2) 分型（直接以 i 为信号K线）
+        # 2) 分型（以 i 为中间K线 → 信号展示在 i+1 根）
         is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac:
-            signal_candle = kline_data.iloc[i]
-            stop_loss = signal_candle['low'] if "底" in type_frac else signal_candle['high']
+        if is_frac and i + 1 < len(kline_data) - 1:  # 确保 i+1 不是最后一根
+            signal_candle = kline_data.iloc[i + 1]
+            stop_loss = signal_candle['low'] if "底" in type_frac else signal_candle['high'] # ✅ 改动2：止损改为第 i+1 根的极值点
             local_signals.append({
                 "signal_type": type_frac,
                 "score": score_frac,
                 "time": signal_candle.name.isoformat(),
-                "kline_index": i,
+                "kline_index": i + 1,
                 "signal_close_price": signal_candle['close'],
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 3) 吞没（需要 i-1 与 i 两根K线）
+        # 3) 吞没
         if i >= 1:
             prev_candle, curr_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
 
@@ -369,7 +369,7 @@ def scan_signals(
                     "stop_loss": round(curr_candle['high'], 4)
                 })
 
-        # 4) Pinbar（以 i 为信号K线）
+        # 4) Pinbar
         candle = kline_data.iloc[i]
         is_pin, score_pin, pin_type = is_pinbar(candle)
         if is_pin:
@@ -383,12 +383,12 @@ def scan_signals(
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 合并到全局结果（保持只保留最新的 max_signals 个）
+        # 合并结果（仅保留最新的 max_signals 个）
         for sig in local_signals:
             signals_found.append(sig)
             if len(signals_found) > max_signals:
-                # 仅保留最后 max_signals 条（最新）
                 signals_found = signals_found[-max_signals:]
 
-    # 返回从新到旧的顺序
+    # 返回从新到旧
     return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=True)
+
