@@ -284,7 +284,6 @@ def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd
             return True, base_name, i + j, score
     return False, "", -1, 0.0
 
-
 def scan_signals(
     kline_data: pd.DataFrame,
     period_atr: int = 20,
@@ -292,13 +291,10 @@ def scan_signals(
     max_signals: int = 3
 ) -> list:
     """
-    从最新K线向前回溯扫描，返回“最新的 max_signals 个信号”。
-    取消策略优先级：同一根K线上若满足多种形态，将全部记录。
-
-    - 支持限制扫描窗口（signal_window），默认扫描全量。
-    - 始终按时间从新到旧的顺序返回，便于前端直接展示“最新三个信号”。
+    扫描信号（分型、孕线、吞没、Pinbar），返回最新的 max_signals 个信号。
+    ✅ 新增规则：最新正在形成的K线不参与识别。
     """
-    if len(kline_data) < period_atr:
+    if len(kline_data) < period_atr + 1:
         return []
 
     atr_series = calculate_atr(kline_data, period=period_atr)
@@ -308,16 +304,19 @@ def scan_signals(
     if signal_window is not None and signal_window > 0:
         start_index = max(0, len(kline_data) - signal_window)
 
+    # 最新 K 线不参与信号识别
+    end_index = len(kline_data) - 1  # 不包括最后一根
+
     signals_found: list[dict] = []
 
-    # 正向扫描：从旧到新
-    for i in range(start_index, len(kline_data)):
-
+    # 正向扫描（旧 -> 新）
+    for i in range(start_index, end_index):
         local_signals: list[dict] = []
 
-        # 1) 孕线突破（从 i 这个母/子线位置向后寻找突破K线）
+        # -------------------------
+        # 1) 孕线突破
         is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
-        if is_ib:
+        if is_ib and breakout_idx < end_index:  # 确保突破K线已收线
             signal_candle = kline_data.iloc[breakout_idx]
             stop_loss = kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high']
             local_signals.append({
@@ -329,66 +328,69 @@ def scan_signals(
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 2) 分型（直接以 i 为信号K线）
+        # -------------------------
+        # 2) 分型
         is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac:
-            signal_candle = kline_data.iloc[i]
-            stop_loss = signal_candle['low'] if "底" in type_frac else signal_candle['high']
+        if is_frac and i + 1 < end_index:  # 分型信号展示在i+1根K线
+            signal_candle = kline_data.iloc[i + 1]
+            stop_loss = signal_candle['close']
             local_signals.append({
                 "signal_type": type_frac,
                 "score": score_frac,
                 "time": signal_candle.name.isoformat(),
-                "kline_index": i,
+                "kline_index": i + 1,
                 "signal_close_price": signal_candle['close'],
                 "stop_loss": round(stop_loss, 4)
             })
 
-        # 3) 吞没（需要 i-1 与 i 两根K线）
+        # -------------------------
+        # 3) 吞没
         if i >= 1:
             prev_candle, curr_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
+            if i < end_index:  # 确保当前K线已收线
+                is_bull, score_bull = is_bullish_engulfing(prev_candle, curr_candle)
+                if is_bull:
+                    local_signals.append({
+                        "signal_type": "看涨吞没",
+                        "score": score_bull,
+                        "time": curr_candle.name.isoformat(),
+                        "kline_index": i,
+                        "signal_close_price": curr_candle['close'],
+                        "stop_loss": round(curr_candle['low'], 4)
+                    })
+                is_bear, score_bear = is_bearish_engulfing(prev_candle, curr_candle)
+                if is_bear:
+                    local_signals.append({
+                        "signal_type": "看跌吞没",
+                        "score": score_bear,
+                        "time": curr_candle.name.isoformat(),
+                        "kline_index": i,
+                        "signal_close_price": curr_candle['close'],
+                        "stop_loss": round(curr_candle['high'], 4)
+                    })
 
-            is_bull, score_bull = is_bullish_engulfing(prev_candle, curr_candle)
-            if is_bull:
-                local_signals.append({
-                    "signal_type": "看涨吞没",
-                    "score": score_bull,
-                    "time": curr_candle.name.isoformat(),
-                    "kline_index": i,
-                    "signal_close_price": curr_candle['close'],
-                    "stop_loss": round(curr_candle['low'], 4)
-                })
-
-            is_bear, score_bear = is_bearish_engulfing(prev_candle, curr_candle)
-            if is_bear:
-                local_signals.append({
-                    "signal_type": "看跌吞没",
-                    "score": score_bear,
-                    "time": curr_candle.name.isoformat(),
-                    "kline_index": i,
-                    "signal_close_price": curr_candle['close'],
-                    "stop_loss": round(curr_candle['high'], 4)
-                })
-
-        # 4) Pinbar（以 i 为信号K线）
+        # -------------------------
+        # 4) Pinbar
         candle = kline_data.iloc[i]
-        is_pin, score_pin, pin_type = is_pinbar(candle)
-        if is_pin:
-            stop_loss = candle['low'] if "看涨" in pin_type else candle['high']
-            local_signals.append({
-                "signal_type": pin_type,
-                "score": score_pin,
-                "time": candle.name.isoformat(),
-                "kline_index": i,
-                "signal_close_price": candle['close'],
-                "stop_loss": round(stop_loss, 4)
-            })
+        if i < end_index:  # 确保已收线
+            is_pin, score_pin, pin_type = is_pinbar(candle)
+            if is_pin:
+                stop_loss = candle['low'] if "看涨" in pin_type else candle['high']
+                local_signals.append({
+                    "signal_type": pin_type,
+                    "score": score_pin,
+                    "time": candle.name.isoformat(),
+                    "kline_index": i,
+                    "signal_close_price": candle['close'],
+                    "stop_loss": round(stop_loss, 4)
+                })
 
-        # 合并到全局结果（保持只保留最新的 max_signals 个）
+        # -------------------------
+        # 合并到全局结果，保留最新 max_signals 个
         for sig in local_signals:
             signals_found.append(sig)
             if len(signals_found) > max_signals:
-                # 仅保留最后 max_signals 条（最新）
                 signals_found = signals_found[-max_signals:]
 
-    # 返回从新到旧的顺序
+    # 返回从新到旧顺序
     return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=True)
