@@ -241,7 +241,7 @@ def post_trend_radar(request: SupertrendRequest):
     if 'error' in result:
         return result
 
-    cn_map = {"Bullish": "明确看多", "Bearish": "明确看空"}
+    cn_map = {"Bullish": "多头趋势", "Bearish": "空头趋势"}
     analysis = f"""
 ### **超级趋势分析报告**
 **分析时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
