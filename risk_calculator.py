@@ -1,83 +1,83 @@
 # risk_calculator_api.py
 
-# 1. 各品种的每点价值映射表
-INSTRUMENTS_VALUE_PER_POINT = {
+# 各品种合约规模与精度 (contract_size: 合约规模，precision: 小数位数)
+INSTRUMENTS_SPEC = {
     # 加密 / 贵金属 / 指数 / 能源
-    "BTCXAU": 1.0,
-    "COPPER": 25.0,
-    "ETHXAU": 1.0,
-    "NAS100XAU": 1.0,
-    "NGAS": 10.0,
-    "SPX500XAU": 1.0,
-    "UKOIL": 10.0,
-    "USOIL": 10.0,
-    "XAGUSD": 50.0,
-    "XAUAUD": 100.0,
-    "XAUBRT": 1.0,
-    "XAUCHF": 100.0,
-    "XAUCNH": 100.0,
-    "XAUCOP": 1.0,
-    "XAUEUR": 100.0,
-    "XAUGBP": 100.0,
-    "XAUHKD": 100.0,
-    "XAUJPY": 100.0,
-    "XAUSGD": 100.0,
-    "XAUUSD": 100.0,
-    "XAUWTI": 1.0,
-    "XAUXAG": 1.0,
-    "XAUXPD": 1.0,
-    "XAUXPT": 1.0,
-    "XPDUSD": 100.0,
-    "XPTUSD": 100.0,
+    "BTCXAU": {"contract_size": 1, "precision": 2},
+    "COPPER": {"contract_size": 25000, "precision": 4},   # 1手=25000磅，点=0.0001
+    "ETHXAU": {"contract_size": 1, "precision": 2},
+    "NAS100XAU": {"contract_size": 1, "precision": 1},
+    "NGAS": {"contract_size": 10000, "precision": 3},
+    "SPX500XAU": {"contract_size": 1, "precision": 1},
+    "UKOIL": {"contract_size": 1000, "precision": 2},
+    "USOIL": {"contract_size": 1000, "precision": 2},
+    "XAGUSD": {"contract_size": 5000, "precision": 3},    # 银
+    "XAUAUD": {"contract_size": 100, "precision": 2},
+    "XAUBRT": {"contract_size": 100, "precision": 2},
+    "XAUCHF": {"contract_size": 100, "precision": 2},
+    "XAUCNH": {"contract_size": 100, "precision": 2},
+    "XAUCOP": {"contract_size": 100, "precision": 2},
+    "XAUEUR": {"contract_size": 100, "precision": 2},
+    "XAUGBP": {"contract_size": 100, "precision": 2},
+    "XAUHKD": {"contract_size": 100, "precision": 2},
+    "XAUJPY": {"contract_size": 100, "precision": 0},     # 黄金日元报价整数
+    "XAUSGD": {"contract_size": 100, "precision": 2},
+    "XAUUSD": {"contract_size": 100, "precision": 2},     # 黄金
+    "XAUWTI": {"contract_size": 100, "precision": 2},
+    "XAUXAG": {"contract_size": 100, "precision": 2},
+    "XAUXPD": {"contract_size": 100, "precision": 2},
+    "XAUXPT": {"contract_size": 100, "precision": 2},
+    "XPDUSD": {"contract_size": 100, "precision": 2},
+    "XPTUSD": {"contract_size": 100, "precision": 2},
 
-    # 外汇主要货币对（假设标准合约规模）
-    "AUDCAD": 10.0,
-    "AUDCHF": 10.0,
-    "AUDJPY": 10.0,
-    "AUDNZD": 10.0,
-    "AUDUSD": 10.0,
-    "CADCHF": 10.0,
-    "CADJPY": 10.0,
-    "CHFJPY": 10.0,
-    "DXY": 10.0,
-    "EURAUD": 10.0,
-    "EURCAD": 10.0,
-    "EURCHF": 10.0,
-    "EURGBP": 10.0,
-    "EURJPY": 10.0,
-    "EURNOK": 10.0,
-    "EURNZD": 10.0,
-    "EURSEK": 10.0,
-    "EURTRY": 10.0,
-    "EURUSD": 10.0,
-    "GBPAUD": 10.0,
-    "GBPCAD": 10.0,
-    "GBPCHF": 10.0,
-    "GBPJPY": 10.0,
-    "GBPNZD": 10.0,
-    "GBPUSD": 10.0,
-    "NZDCAD": 10.0,
-    "NZDCHF": 10.0,
-    "NZDJPY": 10.0,
-    "NZDUSD": 10.0,
-    "TRYJPY": 10.0,
-    "USDARS": 10.0,
-    "USDBRL": 10.0,
-    "USDCAD": 10.0,
-    "USDCHF": 10.0,
-    "USDCNH": 10.0,
-    "USDHKD": 10.0,
-    "USDINR": 10.0,
-    "USDJPY": 10.0,
-    "USDMXN": 10.0,
-    "USDNOK": 10.0,
-    "USDRUB": 10.0,
-    "USDSEK": 10.0,
-    "USDTHB": 10.0,
-    "USDTRY": 10.0,
-    "USDVND": 10.0,
-    "USDZAR": 10.0,
-    "ZARJPY": 10.0,
+    # 外汇主要货币对（标准合约规模：1手=100000基础货币）
+    "AUDCAD": {"contract_size": 100000, "precision": 5},
+    "AUDCHF": {"contract_size": 100000, "precision": 5},
+    "AUDJPY": {"contract_size": 100000, "precision": 3},
+    "AUDNZD": {"contract_size": 100000, "precision": 5},
+    "AUDUSD": {"contract_size": 100000, "precision": 5},
+    "CADCHF": {"contract_size": 100000, "precision": 5},
+    "CADJPY": {"contract_size": 100000, "precision": 3},
+    "CHFJPY": {"contract_size": 100000, "precision": 3},
+    "DXY": {"contract_size": 1000, "precision": 2},
+    "EURAUD": {"contract_size": 100000, "precision": 5},
+    "EURCAD": {"contract_size": 100000, "precision": 5},
+    "EURCHF": {"contract_size": 100000, "precision": 5},
+    "EURGBP": {"contract_size": 100000, "precision": 5},
+    "EURJPY": {"contract_size": 100000, "precision": 3},
+    "EURNOK": {"contract_size": 100000, "precision": 5},
+    "EURNZD": {"contract_size": 100000, "precision": 5},
+    "EURSEK": {"contract_size": 100000, "precision": 5},
+    "EURTRY": {"contract_size": 100000, "precision": 5},
+    "EURUSD": {"contract_size": 100000, "precision": 5},
+    "GBPAUD": {"contract_size": 100000, "precision": 5},
+    "GBPCAD": {"contract_size": 100000, "precision": 5},
+    "GBPCHF": {"contract_size": 100000, "precision": 5},
+    "GBPJPY": {"contract_size": 100000, "precision": 3},
+    "GBPNZD": {"contract_size": 100000, "precision": 5},
+    "GBPUSD": {"contract_size": 100000, "precision": 5},
+    "NZDCAD": {"contract_size": 100000, "precision": 5},
+    "NZDCHF": {"contract_size": 100000, "precision": 5},
+    "NZDJPY": {"contract_size": 100000, "precision": 3},
+    "NZDUSD": {"contract_size": 100000, "precision": 5},
+    "TRYJPY": {"contract_size": 100000, "precision": 3},
+    "USDARS": {"contract_size": 100000, "precision": 5},
+    "USDBRL": {"contract_size": 100000, "precision": 5},
+    "USDCAD": {"contract_size": 100000, "precision": 5},
+    "USDCHF": {"contract_size": 100000, "precision": 5},
+    "USDCNH": {"contract_size": 100000, "precision": 5},
+    "USDHKD": {"contract_size": 100000, "precision": 5},
+    "USDINR": {"contract_size": 100000, "precision": 5},
+    "USDJPY": {"contract_size": 100000, "precision": 3},
+    "USDMXN": {"contract_size": 100000, "precision": 5},
+    "USDNOK": {"contract_size": 100000, "precision": 5},
+    "USDRUB": {"contract_size": 100000, "precision": 5},
+    "USDSEK": {"contract_size": 100000, "precision": 5},
+    "USDTHB": {"contract_size": 100000, "precision": 5},
+    "USDTRY": {"contract_size": 100000, "precision": 5},
+    "USDVND": {"contract_size": 100000, "precision": 5},
+    "USDZAR": {"contract_size": 100000, "precision": 5},
+    "ZARJPY": {"contract_size": 100000, "precision": 3},
 }
 
 
@@ -90,46 +90,33 @@ def calculate_position_size(
 ) -> dict:
     """
     根据风险比率和止损距离计算交易仓位。
-
-    Args:
-        equity (float): 账户净值。
-        risk_percent (float): 单笔风险比率（例如 0.02）。
-        entry_price (float): 进场价格。
-        stop_loss_price (float): 止损价格。
-        instrument (str): 交易品种代码。
-
-    Returns:
-        dict: 包含仓位和风险金额的结果，或警告信息。
     """
-    # 检查品种是否支持
-    value_per_point = INSTRUMENTS_VALUE_PER_POINT.get(instrument)
-    if value_per_point is None:
-        return {"error": f"品种 '{instrument}' 的每点价值未定义，请检查品种名称。"}
+    spec = INSTRUMENTS_SPEC.get(instrument)
+    if spec is None:
+        return {"error": f"品种 '{instrument}' 未定义，请在 INSTRUMENTS_SPEC 中添加。"}
 
-    # 计算本次最大亏损金额
     risk_amount = equity * risk_percent
+    contract_size = spec["contract_size"]
+    precision = spec["precision"]
 
-    # 计算你的账户能承受的最大止损距离（以点为单位）
-    # 这里我们使用一个最小仓位（0.01手）来反推，因为实际交易不能小于这个值
-    min_lot_size = 0.01
-    max_tolerable_stop_loss_distance = risk_amount / (min_lot_size * value_per_point)
+    # 点的大小
+    if instrument.endswith("JPY") and not instrument.startswith("XAU"):
+        point_size = 0.01
+    else:
+        point_size = 10 ** (-precision + (1 if precision > 2 else 0))
 
-    # 获取大模型给出的信号止损距离
-    signal_stop_loss_distance = abs(entry_price - stop_loss_price)
-
-    # 核心逻辑：比较两个距离
-    if signal_stop_loss_distance == 0:
+    stop_loss_pips = abs(entry_price - stop_loss_price) / point_size
+    if stop_loss_pips == 0:
         return {"error": "止损距离为0，无法计算仓位。"}
 
-    if signal_stop_loss_distance > max_tolerable_stop_loss_distance:
-        return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置"}
-
-    # 如果距离匹配，进行正常的仓位计算
-    position_size = risk_amount / (signal_stop_loss_distance * value_per_point)
+    pip_value = contract_size * point_size
+    position_size = risk_amount / (stop_loss_pips * pip_value)
 
     return {
         "position_size_lots": round(position_size, 2),
-        "risk_amount": round(risk_amount, 2)
+        "risk_amount": round(risk_amount, 2),
+        "stop_loss_pips": round(stop_loss_pips, 1),
+        "pip_value": pip_value
     }
 
 
