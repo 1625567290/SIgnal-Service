@@ -1,6 +1,10 @@
 # risk_calculator_api.py
 
-# 各品种合约规模与精度 (contract_size: 合约规模，precision: 小数位数)
+import math
+
+# ========================
+# 品种合约规模与精度
+# ========================
 INSTRUMENTS_SPEC = {
     # 加密 / 贵金属 / 指数 / 能源
     "BTCXAU": {"contract_size": 1, "precision": 2},
@@ -30,7 +34,7 @@ INSTRUMENTS_SPEC = {
     "XPDUSD": {"contract_size": 100, "precision": 2},
     "XPTUSD": {"contract_size": 100, "precision": 2},
 
-    # 外汇主要货币对（标准合约规模：1手=100000基础货币）
+    # 外汇主要货币对
     "AUDCAD": {"contract_size": 100000, "precision": 5},
     "AUDCHF": {"contract_size": 100000, "precision": 5},
     "AUDJPY": {"contract_size": 100000, "precision": 3},
@@ -80,50 +84,94 @@ INSTRUMENTS_SPEC = {
     "ZARJPY": {"contract_size": 100000, "precision": 3},
 }
 
+# ========================
+# 汇率字典（静态假设）
+# ========================
+FX_RATES = {
+    "USD": 1.0,
+    "EUR": 1.07,
+    "JPY": 0.0067,
+    "GBP": 1.25,
+    "AUD": 0.65,
+    "NZD": 0.59,
+    "CAD": 0.73,
+    "CHF": 1.12,
+    "CNY": 0.14,
+    "CNH": 0.14,
+    "HKD": 0.13,
+    "SGD": 0.74,
+    "BRL": 0.20,
+    "ZAR": 0.054,
+    "TRY": 0.036,
+    "NOK": 0.091,
+    "SEK": 0.089,
+    "MXN": 0.059,
+    "INR": 0.012,
+    "THB": 0.027,
+    "VND": 0.000041,
+    "RUB": 0.010,
+    "ARS": 0.0011,
+}
 
-def calculate_position_size(
-        equity: float,
-        risk_percent: float,
-        entry_price: float,
-        stop_loss_price: float,
-        instrument: str
-) -> dict:
-    """
-    根据风险比率和止损距离计算交易仓位。
-    """
-    spec = INSTRUMENTS_SPEC.get(instrument)
-    if spec is None:
-        return {"error": f"品种 '{instrument}' 未定义，请在 INSTRUMENTS_SPEC 中添加。"}
+# ========================
+# 工具方法
+# ========================
+def get_contract_spec(instrument: str):
+    return INSTRUMENTS_SPEC.get(instrument, {"contract_size": 100000, "precision": 5})
 
-    risk_amount = equity * risk_percent
+def get_fx_rate(currency: str) -> float:
+    return FX_RATES.get(currency, 1.0)
+
+def parse_instrument_currency(instrument: str):
+    """
+    根据品种字符串推断报价货币。
+    """
+    if len(instrument) == 6:  # 标准外汇对
+        return instrument[3:]
+    elif instrument.startswith("XAU") or instrument.startswith("XAG") or instrument.startswith("XPT") or instrument.startswith("XPD"):
+        return instrument[3:]
+    else:
+        return "USD"
+
+# ========================
+# 主函数：仓位计算
+# ========================
+def calculate_position_size(equity: float, risk_percent: float,
+                            entry_price: float, stop_loss_price: float,
+                            instrument: str):
+    spec = get_contract_spec(instrument)
     contract_size = spec["contract_size"]
     precision = spec["precision"]
 
-    # 点的大小
-    if instrument.endswith("JPY") and not instrument.startswith("XAU"):
-        point_size = 0.01
-    else:
-        point_size = 10 ** (-precision + (1 if precision > 2 else 0))
-
-    stop_loss_pips = abs(entry_price - stop_loss_price) / point_size
+    stop_loss_pips = abs(entry_price - stop_loss_price)
     if stop_loss_pips == 0:
         return {"error": "止损距离为0，无法计算仓位。"}
 
-    pip_value = contract_size * point_size
-    position_size = risk_amount / (stop_loss_pips * pip_value)
+    risk_amount = equity * risk_percent
+
+    pip_value_quote = contract_size * (10 ** -precision)
+
+    quote_currency = parse_instrument_currency(instrument)
+    fx_rate = get_fx_rate(quote_currency)
+
+    pip_value_account = pip_value_quote * fx_rate
+
+    if stop_loss_pips * pip_value_account == 0:
+        return {"error": "点值为0，无法计算仓位。"}
+
+    position_size = risk_amount / (stop_loss_pips * pip_value_account)
+
+    if position_size <= 0.01:  # 小于最小手数
+        return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置"}
 
     return {
         "position_size_lots": round(position_size, 2),
-        "risk_amount": round(risk_amount, 2),
-        "stop_loss_pips": round(stop_loss_pips, 1),
-        "pip_value": pip_value
+        "risk_amount": round(risk_amount, 2)
     }
 
-
-"""
-以下为示例代码，仅在直接运行本文件时执行；被其他模块导入时不会产生任何输出。
-"""
-
+# ========================
+# 示例运行
+# ========================
 if __name__ == "__main__":
     # 假设用户账户信息
     user_account = {
@@ -132,13 +180,11 @@ if __name__ == "__main__":
     }
 
     # 示例 1: 止损距离合理的情况
-    # 大模型给出的黄金交易信号，止损距离为 5 点 (2320.50 - 2315.50)
     trade_signal_ok = {
         "instrument": "XAUUSD",
         "entry_price": 2320.50,
         "stop_loss_price": 2315.50
     }
-
     print("--- 示例 1: 止损距离合理 ---")
     result_ok = calculate_position_size(
         equity=user_account["equity"],
@@ -149,17 +195,14 @@ if __name__ == "__main__":
     )
     print(f"调用参数: {trade_signal_ok}")
     print(f"返回结果: {result_ok}")
-    # 预期输出: {'position_size_lots': 0.1, 'risk_amount': 100.0}
     print("-" * 30)
 
-    # 示例 2: 止损距离过大，超出风险承受范围的情况
-    # 大模型给出的另一个黄金信号，止损距离为 15 点 (2320.50 - 2305.50)
+    # 示例 2: 止损距离过大
     trade_signal_warn = {
         "instrument": "XAUUSD",
         "entry_price": 2320.50,
         "stop_loss_price": 2305.50
     }
-
     print("--- 示例 2: 止损距离过大，超出风险承受范围 ---")
     result_warn = calculate_position_size(
         equity=user_account["equity"],
@@ -170,7 +213,6 @@ if __name__ == "__main__":
     )
     print(f"调用参数: {trade_signal_warn}")
     print(f"返回结果: {result_warn}")
-    # 预期输出: {'warning': '温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置'}
     print("-" * 30)
 
     # 示例 3: 止损距离为0
@@ -179,7 +221,6 @@ if __name__ == "__main__":
         "entry_price": 2320.50,
         "stop_loss_price": 2320.50
     }
-
     print("--- 示例 3: 止损距离为0 ---")
     result_zero = calculate_position_size(
         equity=user_account["equity"],
@@ -190,6 +231,4 @@ if __name__ == "__main__":
     )
     print(f"调用参数: {trade_signal_zero_sl}")
     print(f"返回结果: {result_zero}")
-    # 预期输出: {'error': '止损距离为0，无法计算仓位。'}
     print("-" * 30)
-
