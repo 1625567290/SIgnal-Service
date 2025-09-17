@@ -1,4 +1,4 @@
-# kline_signal_detector.py (V20 - Simplified Naming)
+<div><br class="Apple-interchange-newline"># kline_signal_detector.py (V20 - Simplified Naming)
 
 import pandas as pd
 import numpy as np
@@ -230,30 +230,6 @@ def calculate_atr(kline_data: pd.DataFrame, period: int = 20) -> pd.Series:
     return tr.ewm(span=period, adjust=False).mean()
 
 
-def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[bool, str, float]:
-    if i < 1 or i >= len(kline_data) - 1: return False, "", 0.0
-    left_candle, middle_candle, right_candle = kline_data.iloc[i - 1], kline_data.iloc[i], kline_data.iloc[i + 1]
-
-    is_top_fractal = (middle_candle['high'] > left_candle['high'] and middle_candle['high'] > right_candle['high']) and \
-                     (middle_candle['low'] > left_candle['low'] and middle_candle['low'] > right_candle['low'])
-    is_bottom_fractal = (middle_candle['low'] < left_candle['low'] and middle_candle['low'] < right_candle['low']) and \
-                        (middle_candle['high'] < left_candle['high'] and middle_candle['high'] < right_candle['high'])
-
-    if not (is_top_fractal or is_bottom_fractal): return False, "", 0.0
-
-    # 评分逻辑保留，但最终名称简化
-    quality_tags_count = 0
-    right_body = abs(right_candle['close'] - right_candle['open'])
-    right_range = right_candle['high'] - right_candle['low']
-    atr_value = atr_series.iloc[i + 1]
-    if atr_value > 0 and right_body > atr_value: quality_tags_count += 1
-    if right_range > 0 and (right_body / right_range) >= 0.7: quality_tags_count += 1
-
-    base_name = "顶分型" if is_top_fractal else "底分型"
-    score = 7.0 + quality_tags_count * 1.5
-
-    return True, base_name, score
-
 
 def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[
     bool, str, int, float]:
@@ -329,19 +305,7 @@ def scan_signals(
             })
 
         # -------------------------
-        # 2) 分型
-        is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac and i + 1 < end_index:  # 分型信号展示在i+1根K线
-            signal_candle = kline_data.iloc[i + 1]
-            stop_loss = signal_candle['close']
-            local_signals.append({
-                "signal_type": type_frac,
-                "score": score_frac,
-                "time": signal_candle.name.isoformat(),
-                "kline_index": i + 1,
-                "signal_close_price": signal_candle['close'],
-                "stop_loss": round(stop_loss, 4)
-            })
+     
 
         # -------------------------
         # 3) 吞没
@@ -393,8 +357,5 @@ def scan_signals(
                 signals_found = signals_found[-max_signals:]
 
     # 返回从新到旧顺序
-    return signals_found[-max_signals:]
-
-
-
-
+    return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=False)
+<br></div>
