@@ -393,6 +393,8 @@ def scan_signals(
                 signals_found = signals_found[-max_signals:]
 
     # 返回从新到旧顺序
-    return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=True)
+    return signals_found[-max_signals:]
+
+
 
 
