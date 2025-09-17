@@ -1,90 +1,97 @@
-# kline_signal_detector.py (V20 - Simplified Naming)
-
+# kline_signal_detector.py (V20-modified)
 import pandas as pd
 import numpy as np
 from typing import Optional
 
-import pandas as pd
-import numpy as np
+# ----------------------------
+# Helper / config
+# ----------------------------
+EPS = 1e-9
+APPROX_TOL = 0.05  # 5% 人眼近似容差
 
-
+# ----------------------------
+# ATR
+# ----------------------------
 def calculate_atr(kline_data: pd.DataFrame, period: int = 20) -> pd.Series:
     """
     计算平均真实波幅 (ATR)。
     """
     high_low = kline_data['high'] - kline_data['low']
     high_prev_close = np.abs(kline_data['high'] - kline_data['close'].shift(1))
-    low_prev_prev_close = np.abs(kline_data['low'] - kline_data['close'].shift(1))  # Corrected typo: low_prev_close
-    tr = pd.concat([high_low, high_prev_close, low_prev_prev_close], axis=1).max(axis=1)
+    low_prev_close = np.abs(kline_data['low'] - kline_data['close'].shift(1))
+    tr = pd.concat([high_low, high_prev_close, low_prev_close], axis=1).max(axis=1)
     return tr.ewm(span=period, adjust=False).mean()
 
-
+# ----------------------------
+# Engulfing (含 5% 近似逻辑)
+# ----------------------------
 def is_bullish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tuple[bool, float]:
     """
-    判断是否为看涨吞没形态，并返回信号强度评分。
-    金十反馈的严格标准：右边K线的实体部分和影线部分，均包含左边K线的实体和影线部分。
-    即：
-    1. 前K线为阴线，当前K线为阳线。
-    2. 当前K线的开盘价低于或等于前K线的收盘价。
-    3. 当前K线的收盘价高于或等于前K线的开盘价。
-    4. 当前K线的最低点低于或等于前K线的最低点。
-    5. 当前K线的最高点高于或等于前K线的最高点。
-    6. 避免识别出非常小的K线。
-    7. 当前K线的实体和总波幅相对于前K线应有显著放大。
+    看涨吞没（严格 + 近似容差）
+    严格要求（默认）：curr 实体 & 影线 都包含 prev 对应部分，且体量放大（body_size_ratio>=1.2, range_ratio>=1.1）
+    近似要求（5%容差）：当严格不满足时，允许 <=5% 的偏差（相对于前根的范围/实体），并放宽体量要求到 >=0.95
     """
     is_prev_bearish = prev_candle['close'] < prev_candle['open']
     is_curr_bullish = curr_candle['close'] > curr_candle['open']
-
     if not (is_prev_bearish and is_curr_bullish):
         return False, 0.0
 
-    prev_body_range = prev_candle['open'] - prev_candle['close']
-    curr_body_range = curr_candle['close'] - curr_candle['open']
+    prev_body_range = prev_candle['open'] - prev_candle['close']  # prev bearish: positive
+    curr_body_range = curr_candle['close'] - curr_candle['open']  # curr bullish: positive
 
-    # 实体包含条件 (金十反馈: 右边K线实体包含左边K线实体)
-    # 当前K线开盘价 <= 前K线收盘价，且 当前K线收盘价 >= 前K线开盘价
-    body_engulf_cond = (curr_candle['open'] <= prev_candle['close']) and \
-                       (curr_candle['close'] >= prev_candle['open'])
-
-    # 影线包含条件 (金十反馈: 右边K线影线包含左边K线影线)
-    # 当前K线最低点 <= 前K线最低点，且 当前K线最高点 >= 前K线最高点
-    wick_engulf_cond = (curr_candle['low'] <= prev_candle['low']) and \
-                       (curr_candle['high'] >= prev_candle['high'])
-
-    # 避免识别出非常小的K线，或吞没K线本身不够大
-    min_wave_size_threshold = 0.5  # 最小总波幅
+    # 基本最小波幅过滤
+    min_wave_size_threshold = 0.5
     if curr_candle['high'] - curr_candle['low'] < min_wave_size_threshold:
         return False, 0.0
 
-    # 实体和总波幅的放大比例要求
-    # 必须显著大于前一根K线，否则即使包含也可能力度不足
-    if prev_body_range <= 0.001:  # 避免除以零或太小的实体
+    if prev_body_range <= 0.001:
         return False, 0.0
 
-    body_size_ratio = curr_body_range / prev_body_range
     curr_range = curr_candle['high'] - curr_candle['low']
     prev_range = prev_candle['high'] - prev_candle['low']
-    range_ratio = curr_range / prev_range if prev_range > 0.001 else 1000
+    body_size_ratio = curr_body_range / (prev_body_range + EPS)
+    range_ratio = curr_range / (prev_range + EPS)
 
-    # 最终判断：所有条件必须同时满足
-    is_engulfing = (body_engulf_cond and wick_engulf_cond and
-                    body_size_ratio >= 1.2 and  # 实体明显大于前K线实体
-                    range_ratio >= 1.1)  # 总波幅明显大于前K线总波幅
+    # 严格包含条件
+    body_engulf_cond = (curr_candle['open'] <= prev_candle['close'] + EPS) and (curr_candle['close'] >= prev_candle['open'] - EPS)
+    wick_engulf_cond = (curr_candle['low'] <= prev_candle['low'] + EPS) and (curr_candle['high'] >= prev_candle['high'] - EPS)
+
+    strict_engulfing = body_engulf_cond and wick_engulf_cond and (body_size_ratio >= 1.2) and (range_ratio >= 1.1)
+
+    # 如果严格不满足，尝试近似容差判断（5%）
+    tol = APPROX_TOL
+    # 相对容差基于 prev_range / prev_body_range
+    body_engulf_relaxed = (curr_candle['open'] <= prev_candle['close'] + tol * prev_body_range) and \
+                          (curr_candle['close'] >= prev_candle['open'] - tol * prev_body_range)
+    wick_engulf_relaxed = (curr_candle['low'] <= prev_candle['low'] + tol * prev_range) and \
+                          (curr_candle['high'] >= prev_candle['high'] - tol * prev_range)
+
+    # 或者“实体高度看起来差不多”的情况
+    body_similar = abs(curr_body_range - prev_body_range) <= tol * max(prev_body_range, 1e-6)
+    wick_similar = (abs(curr_candle['high'] - prev_candle['high']) <= tol * max(prev_range, 1e-6)) and \
+                   (abs(curr_candle['low'] - prev_candle['low']) <= tol * max(prev_range, 1e-6))
+
+    approx_engulfing = ((body_engulf_relaxed or body_similar) and (wick_engulf_relaxed or wick_similar)
+                        and (body_size_ratio >= (1 - tol)) and (range_ratio >= (1 - tol)))
+
+    is_engulfing = strict_engulfing or approx_engulfing
 
     score = 0.0
     if is_engulfing:
-        # 评分逻辑：基础分 6.0 分 (因为条件更严格了)
-        score = 6.0
-        # 实体比率对分数的影响：1.2倍加0分，2.0倍加2分，最高加2分
-        score += min(2.0, (body_size_ratio - 1.2) * 10 / 0.8)
-        # 总波幅比率对分数的影响：1.1倍加0分，1.8倍加1分，最高加1分
-        score += min(1.0, (range_ratio - 1.1) * 10 / 0.7)
+        # 区分严格与近似评分基线
+        if strict_engulfing:
+            score = 6.0
+        else:
+            score = 4.5  # 近似吞没基准分稍低
 
-        # 如果当前K线的收盘价显著高于前K线的最高点（强劲吞没）
+        # 增加根据比例的分数（对严格和近似都适用）
+        score += min(2.0, max(0.0, (body_size_ratio - 1.2) * 10 / 0.8))  # 若小于1.2，表达式为负 -> 被 max(0, ...)
+        score += min(1.0, max(0.0, (range_ratio - 1.1) * 10 / 0.7))
+
+        # 额外强劲吞没加分（严格更有意义，但对近似也允许少量加分）
         if curr_candle['close'] > prev_candle['high'] * 1.002:
             score += 1.0
 
-        # 限定分数范围 0-10
         score = round(min(10.0, max(0.0, score)), 2)
 
     return is_engulfing, score
@@ -92,73 +99,70 @@ def is_bullish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
 
 def is_bearish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tuple[bool, float]:
     """
-    判断是否为看跌吞没形态，并返回信号强度评分。
-    金十反馈的严格标准：右边K线的实体部分和影线部分，均包含左边K线的实体和影线部分。
-    即：
-    1. 前K线为阳线，当前K线为阴线。
-    2. 当前K线的开盘价高于或等于前K线的收盘价。
-    3. 当前K线的收盘价低于或等于前K线的开盘价。
-    4. 当前K线的最低点低于或等于前K线的最低点。
-    5. 当前K线的最高点高于或等于前K线的最高点。
-    6. 避免识别出非常小的K线。
-    7. 当前K线的实体和总波幅相对于前K线应有显著放大。
+    看跌吞没（严格 + 近似容差），对称实现。
     """
     is_prev_bullish = prev_candle['close'] > prev_candle['open']
     is_curr_bearish = curr_candle['close'] < curr_candle['open']
-
     if not (is_prev_bullish and is_curr_bearish):
         return False, 0.0
 
-    prev_body_range = prev_candle['close'] - prev_candle['open']
-    curr_body_range = curr_candle['open'] - curr_candle['close']
-
-    # 实体包含条件 (金十反馈: 右边K线实体包含左边K线实体)
-    # 当前K线开盘价 >= 前K线收盘价，且 当前K线收盘价 <= 前K线开盘价
-    body_engulf_cond = (curr_candle['open'] >= prev_candle['close']) and \
-                       (curr_candle['close'] <= prev_candle['open'])
-
-    # 影线包含条件 (金十反馈: 右边K线影线包含左边K线影线)
-    # 当前K线最低点 <= 前K线最低点，且 当前K线最高点 >= 前K线最高点
-    wick_engulf_cond = (curr_candle['low'] <= prev_candle['low']) and \
-                       (curr_candle['high'] >= prev_candle['high'])
+    prev_body_range = prev_candle['close'] - prev_candle['open']  # prev bullish: positive
+    curr_body_range = curr_candle['open'] - curr_candle['close']  # curr bearish: positive
 
     min_wave_size_threshold = 0.5
     if curr_candle['high'] - curr_candle['low'] < min_wave_size_threshold:
         return False, 0.0
 
-    # 实体和总波幅的放大比例要求
     if prev_body_range <= 0.001:
         return False, 0.0
 
-    body_size_ratio = curr_body_range / prev_body_range
     curr_range = curr_candle['high'] - curr_candle['low']
     prev_range = prev_candle['high'] - prev_candle['low']
-    range_ratio = curr_range / prev_range if prev_range > 0.001 else 1000
+    body_size_ratio = curr_body_range / (prev_body_range + EPS)
+    range_ratio = curr_range / (prev_range + EPS)
 
-    # 最终判断：所有条件必须同时满足
-    is_engulfing = (body_engulf_cond and wick_engulf_cond and
-                    body_size_ratio >= 1.2 and
-                    range_ratio >= 1.1)
+    # 严格包含条件
+    body_engulf_cond = (curr_candle['open'] >= prev_candle['close'] - EPS) and (curr_candle['close'] <= prev_candle['open'] + EPS)
+    wick_engulf_cond = (curr_candle['low'] <= prev_candle['low'] + EPS) and (curr_candle['high'] >= prev_candle['high'] - EPS)
+
+    strict_engulfing = body_engulf_cond and wick_engulf_cond and (body_size_ratio >= 1.2) and (range_ratio >= 1.1)
+
+    tol = APPROX_TOL
+    body_engulf_relaxed = (curr_candle['open'] >= prev_candle['close'] - tol * prev_body_range) and \
+                          (curr_candle['close'] <= prev_candle['open'] + tol * prev_body_range)
+    wick_engulf_relaxed = (curr_candle['low'] <= prev_candle['low'] + tol * prev_range) and \
+                          (curr_candle['high'] >= prev_candle['high'] - tol * prev_range)
+
+    body_similar = abs(curr_body_range - prev_body_range) <= tol * max(prev_body_range, 1e-6)
+    wick_similar = (abs(curr_candle['high'] - prev_candle['high']) <= tol * max(prev_range, 1e-6)) and \
+                   (abs(curr_candle['low'] - prev_candle['low']) <= tol * max(prev_range, 1e-6))
+
+    approx_engulfing = ((body_engulf_relaxed or body_similar) and (wick_engulf_relaxed or wick_similar)
+                        and (body_size_ratio >= (1 - tol)) and (range_ratio >= (1 - tol)))
+
+    is_engulfing = strict_engulfing or approx_engulfing
 
     score = 0.0
     if is_engulfing:
-        score = 6.0
-        score += min(2.0, (body_size_ratio - 1.2) * 10 / 0.8)
-        score += min(1.0, (range_ratio - 1.1) * 10 / 0.7)
-
-        # 如果当前K线的收盘价显著低于前K线的最低点（强劲吞没）
+        if strict_engulfing:
+            score = 6.0
+        else:
+            score = 4.5
+        score += min(2.0, max(0.0, (body_size_ratio - 1.2) * 10 / 0.8))
+        score += min(1.0, max(0.0, (range_ratio - 1.1) * 10 / 0.7))
         if curr_candle['close'] < prev_candle['low'] * 0.998:
             score += 1.0
-
         score = round(min(10.0, max(0.0, score)), 2)
 
     return is_engulfing, score
 
-
+# ----------------------------
+# Pinbar (unchanged, kept as-is)
+# ----------------------------
 def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
     """
     判断是否为Pinbar形态，并返回信号强度评分和具体Pinbar类型。
-    金十反馈标准：影线占比 ≥ 2/3，实体占总波幅 ≤ 40%，最长影线是短影线至少2倍。
+    标准：最长影线 >= 2/3 总波幅，实体 <= 40%，最长影线至少是短影线的2倍
     """
     body = abs(candle['close'] - candle['open'])
     total_range = candle['high'] - candle['low']
@@ -173,17 +177,16 @@ def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
     shortest_wick = min(upper_wick, lower_wick)
 
     longest_wick_ratio = longest_wick / total_range
-    wick_ratio_threshold = 2 / 3  # 最长影线至少占总波幅的2/3
+    wick_ratio_threshold = 2 / 3
 
     body_ratio = body / total_range
-    body_ratio_threshold = 0.4  # 实体占总波幅不能超过40%
+    body_ratio_threshold = 0.4
 
-    min_total_range = 1.0  # 最小总波幅，避免小十字星
+    min_total_range = 1.0
     if total_range < min_total_range:
         return False, 0.0, ""
 
-    # 最长影线是短影线的至少2倍 (避免锤头/射击之星变成十字星)
-    wick_balance_ratio = longest_wick / (shortest_wick + 0.001)  # 加0.001避免除以零
+    wick_balance_ratio = longest_wick / (shortest_wick + 0.001)
     min_wick_balance_ratio = 2.0
 
     is_a_pinbar = (longest_wick_ratio >= wick_ratio_threshold and
@@ -194,26 +197,18 @@ def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
     pinbar_type = ""
 
     if is_a_pinbar:
-        # 评分逻辑：基础分 5.0 分
         score = 5.0
-        # 最长影线占比对分数的影响：越接近1分数越高 (2/3 -> 0分, 0.9 -> 4分)
         score += min(4.0, (longest_wick_ratio - wick_ratio_threshold) * 10 / (0.9 - wick_ratio_threshold))
-        # 实体占比对分数的影响：实体越小分数越高 (0.4 -> 0分, 0.1 -> 2分)
         score += min(2.0, (body_ratio_threshold - body_ratio) * 10 / (body_ratio_threshold - 0.1))
-
-        # 如果影线占比超过 90% 以上，额外高分（强烈信号）
         if longest_wick_ratio >= 0.90:
             score += 2.0
 
-            # 判断是看涨Pinbar还是看跌Pinbar
-        if upper_wick < lower_wick:  # 下影线长，实体靠近上方 -> 看涨Pinbar (锤子)
+        if upper_wick < lower_wick:
             pinbar_type = "看涨Pinbar"
-            # 如果是看涨Pinbar，且收盘价高于开盘价（阳线），加分
             if candle['close'] > candle['open']:
                 score += 0.5
-        else:  # 上影线长，实体靠近下方 -> 看跌Pinbar (射击之星)
+        else:
             pinbar_type = "看跌Pinbar"
-            # 如果是看跌Pinbar，且收盘价低于开盘价（阴线），加分
             if candle['close'] < candle['open']:
                 score += 0.5
 
@@ -221,17 +216,12 @@ def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
 
     return is_a_pinbar, score, pinbar_type
 
-
-def calculate_atr(kline_data: pd.DataFrame, period: int = 20) -> pd.Series:
-    high_low = kline_data['high'] - kline_data['low']
-    high_prev_close = np.abs(kline_data['high'] - kline_data['close'].shift(1))
-    low_prev_close = np.abs(kline_data['low'] - kline_data['close'].shift(1))
-    tr = pd.concat([high_low, high_prev_close, low_prev_close], axis=1).max(axis=1)
-    return tr.ewm(span=period, adjust=False).mean()
-
-
+# ----------------------------
+# Fractal (unchanged except small cleanup)
+# ----------------------------
 def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[bool, str, float]:
-    if i < 1 or i >= len(kline_data) - 1: return False, "", 0.0
+    if i < 1 or i >= len(kline_data) - 1:
+        return False, "", 0.0
     left_candle, middle_candle, right_candle = kline_data.iloc[i - 1], kline_data.iloc[i], kline_data.iloc[i + 1]
 
     is_top_fractal = (middle_candle['high'] > left_candle['high'] and middle_candle['high'] > right_candle['high']) and \
@@ -239,51 +229,86 @@ def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Ser
     is_bottom_fractal = (middle_candle['low'] < left_candle['low'] and middle_candle['low'] < right_candle['low']) and \
                         (middle_candle['high'] < left_candle['high'] and middle_candle['high'] < right_candle['high'])
 
-    if not (is_top_fractal or is_bottom_fractal): return False, "", 0.0
+    if not (is_top_fractal or is_bottom_fractal):
+        return False, "", 0.0
 
-    # 评分逻辑保留，但最终名称简化
     quality_tags_count = 0
     right_body = abs(right_candle['close'] - right_candle['open'])
     right_range = right_candle['high'] - right_candle['low']
-    atr_value = atr_series.iloc[i + 1]
-    if atr_value > 0 and right_body > atr_value: quality_tags_count += 1
-    if right_range > 0 and (right_body / right_range) >= 0.7: quality_tags_count += 1
+    # 防护：避免 i+1 越界
+    atr_value = atr_series.iloc[i + 1] if (i + 1) < len(atr_series) else 0.0
+    if atr_value > 0 and right_body > atr_value:
+        quality_tags_count += 1
+    if right_range > 0 and (right_body / right_range) >= 0.7:
+        quality_tags_count += 1
 
     base_name = "顶分型" if is_top_fractal else "底分型"
-    score = 7.0 + quality_tags_count * 1.5
+    score = round(min(10.0, max(0.0, 7.0 + quality_tags_count * 1.5)), 2)
 
     return True, base_name, score
 
+# ----------------------------
+# Inside Bar Breakout (修改：**取消实体包含**，仅影线被包住)
+# ----------------------------
+def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[bool, str, int, float]:
+    """
+    原逻辑：要求影线和实体都被包住（较严格）
+    修改要求：只需要影线包含（mother.h >= inside.h && mother.l <= inside.l），取消实体包含检查。
+    返回： (是否, 名称, 突破 kline index, score)
+    """
+    if i < 1 or i >= len(kline_data) - 3:
+        return False, "", -1, 0.0
 
-def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[
-    bool, str, int, float]:
-    if i < 1 or i >= len(kline_data) - 3: return False, "", -1, 0.0
     mother_candle, inside_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
-    is_wick_inside = mother_candle['high'] >= inside_candle['high'] and mother_candle['low'] <= inside_candle['low']
-    is_body_inside = max(mother_candle['open'], mother_candle['close']) >= max(inside_candle['open'],
-                                                                               inside_candle['close']) and \
-                     min(mother_candle['open'], mother_candle['close']) <= min(inside_candle['open'],
-                                                                               inside_candle['close'])
-    if not (is_wick_inside and is_body_inside): return False, "", -1, 0.0
 
+    # 仅影线包含
+    is_wick_inside = (mother_candle['high'] >= inside_candle['high']) and (mother_candle['low'] <= inside_candle['low'])
+    if not is_wick_inside:
+        return False, "", -1, 0.0
+
+    # 在未来 3 根 K 内寻找突破
     for j in range(1, 4):
-        if i + j >= len(kline_data): break
+        if i + j >= len(kline_data):
+            break
         breakout_candle = kline_data.iloc[i + j]
         is_up_break = breakout_candle['close'] > inside_candle['high']
         is_down_break = breakout_candle['close'] < inside_candle['low']
         if is_up_break or is_down_break:
             quality_tags_count = 0
-            if (mother_candle['high'] - mother_candle['low']) > atr_series.iloc[i - 1]: quality_tags_count += 1
+            mother_range = (mother_candle['high'] - mother_candle['low'])
+            if (i - 1) >= 0 and (mother_range > 0) and (atr_series.iloc[i - 1] > 0) and (mother_range > atr_series.iloc[i - 1]):
+                quality_tags_count += 1
             breakout_body = abs(breakout_candle['close'] - breakout_candle['open'])
             breakout_range = breakout_candle['high'] - breakout_candle['low']
-            if breakout_range > 0 and (breakout_body / breakout_range) >= 0.7: quality_tags_count += 1
+            if breakout_range > 0 and (breakout_body / breakout_range) >= 0.7:
+                quality_tags_count += 1
 
             base_name = "孕线上破" if is_up_break else "孕线下破"
-            score = 6.5 + quality_tags_count * 1.5
-
+            score = round(min(10.0, max(0.0, 6.5 + quality_tags_count * 1.5)), 2)
             return True, base_name, i + j, score
+
     return False, "", -1, 0.0
 
+# ----------------------------
+# Priority helper
+# ----------------------------
+def signal_priority(signal_type: str) -> int:
+    """
+    返回优先级整数：Pinbar(4) > 孕线(3) > 吞没(2) > 分型(1) > 其他(0)
+    """
+    if "Pinbar" in signal_type:
+        return 4
+    if "孕线上破" in signal_type or "孕线下破" in signal_type or "孕线" in signal_type:
+        return 3
+    if "吞没" in signal_type:
+        return 2
+    if "分型" in signal_type:
+        return 1
+    return 0
+
+# ----------------------------
+# 主扫描函数（按优先级合并同根K线信号）
+# ----------------------------
 def scan_signals(
     kline_data: pd.DataFrame,
     period_atr: int = 20,
@@ -291,100 +316,141 @@ def scan_signals(
     max_signals: int = 3
 ) -> list:
     """
-    扫描信号（分型、孕线、吞没、Pinbar），返回最新的 max_signals 个信号。
-    ✅ 新增规则：最新正在形成的K线不参与识别。
+    扫描信号（Pinbar > 孕线 > 吞没 > 分型），返回最新的 max_signals 个信号。
+    ✅ 最新正在形成的 K 线不参与识别（last bar excluded）
     """
     if len(kline_data) < period_atr + 1:
         return []
 
     atr_series = calculate_atr(kline_data, period=period_atr)
 
-    # 设定回溯起点
+    # 回溯起点
     start_index = 0
     if signal_window is not None and signal_window > 0:
         start_index = max(0, len(kline_data) - signal_window)
 
-    # 最新 K 线不参与信号识别
-    end_index = len(kline_data) - 1  # 不包括最后一根
+    end_index = len(kline_data) - 1  # exclude last (正在形成)
 
-    signals_found: list[dict] = []
+    # 用 dict 按 kline_index 存储最优信号（处理同一根K线多信号的问题）
+    best_signals_by_index: dict[int, dict] = {}
 
     # 正向扫描（旧 -> 新）
     for i in range(start_index, end_index):
-        local_signals: list[dict] = []
-
-        # -------------------------
-        # 1) 孕线突破
-        is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
-        if is_ib and breakout_idx < end_index:  # 确保突破K线已收线
-            signal_candle = kline_data.iloc[breakout_idx]
-            stop_loss = kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high']
-            local_signals.append({
-                "signal_type": type_ib,
-                "score": score_ib,
-                "time": signal_candle.name.isoformat(),
-                "kline_index": breakout_idx,
-                "signal_close_price": signal_candle['close'],
-                "stop_loss": round(stop_loss, 4)
-            })
-
-        # -------------------------
-       
-
-        # -------------------------
-        # 3) 吞没
-        if i >= 1:
-            prev_candle, curr_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
-            if i < end_index:  # 确保当前K线已收线
-                is_bull, score_bull = is_bullish_engulfing(prev_candle, curr_candle)
-                if is_bull:
-                    local_signals.append({
-                        "signal_type": "看涨吞没",
-                        "score": score_bull,
-                        "time": curr_candle.name.isoformat(),
-                        "kline_index": i,
-                        "signal_close_price": curr_candle['close'],
-                        "stop_loss": round(curr_candle['low'], 4)
-                    })
-                is_bear, score_bear = is_bearish_engulfing(prev_candle, curr_candle)
-                if is_bear:
-                    local_signals.append({
-                        "signal_type": "看跌吞没",
-                        "score": score_bear,
-                        "time": curr_candle.name.isoformat(),
-                        "kline_index": i,
-                        "signal_close_price": curr_candle['close'],
-                        "stop_loss": round(curr_candle['high'], 4)
-                    })
-
-        # -------------------------
-        # 4) Pinbar
-        candle = kline_data.iloc[i]
-        if i < end_index:  # 确保已收线
+        # 检测顺序：Pinbar -> 孕线 -> 吞没 -> 分型
+        # 1) Pinbar (基于当前 i)
+        if i < end_index:
+            candle = kline_data.iloc[i]
             is_pin, score_pin, pin_type = is_pinbar(candle)
             if is_pin:
-                stop_loss = candle['low'] if "看涨" in pin_type else candle['high']
-                local_signals.append({
+                kidx = i
+                time_val = candle.name.isoformat() if hasattr(candle.name, 'isoformat') else str(candle.name)
+                sig = {
                     "signal_type": pin_type,
                     "score": score_pin,
-                    "time": candle.name.isoformat(),
-                    "kline_index": i,
+                    "time": time_val,
+                    "kline_index": kidx,
                     "signal_close_price": candle['close'],
-                    "stop_loss": round(stop_loss, 4)
-                })
+                    "stop_loss": round(candle['low'] if "看涨" in pin_type else candle['high'], 4)
+                }
+                # 合并到 best_signals_by_index
+                existing = best_signals_by_index.get(kidx)
+                if existing is None:
+                    best_signals_by_index[kidx] = sig
+                else:
+                    # 若新优先级更高或分数更高则替换
+                    if signal_priority(sig['signal_type']) > signal_priority(existing['signal_type']) or \
+                       (signal_priority(sig['signal_type']) == signal_priority(existing['signal_type']) and sig['score'] > existing['score']):
+                        best_signals_by_index[kidx] = sig
 
-        # -------------------------
-        # 合并到全局结果，保留最新 max_signals 个
-        for sig in local_signals:
-            signals_found.append(sig)
-            if len(signals_found) > max_signals:
-                signals_found = signals_found[-max_signals:]
+        # 2) 孕线突破（inside bar breakout）
+        is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
+        if is_ib and (breakout_idx < end_index):
+            signal_candle = kline_data.iloc[breakout_idx]
+            kidx = breakout_idx
+            time_val = signal_candle.name.isoformat() if hasattr(signal_candle.name, 'isoformat') else str(signal_candle.name)
+            stop_loss = (kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high'])
+            sig = {
+                "signal_type": type_ib,
+                "score": score_ib,
+                "time": time_val,
+                "kline_index": kidx,
+                "signal_close_price": signal_candle['close'],
+                "stop_loss": round(stop_loss, 4)
+            }
+            existing = best_signals_by_index.get(kidx)
+            if existing is None:
+                best_signals_by_index[kidx] = sig
+            else:
+                if signal_priority(sig['signal_type']) > signal_priority(existing['signal_type']) or \
+                   (signal_priority(sig['signal_type']) == signal_priority(existing['signal_type']) and sig['score'] > existing['score']):
+                    best_signals_by_index[kidx] = sig
 
-    # 返回从新到旧顺序
-    return sorted(signals_found[-max_signals:], key=lambda x: x['kline_index'], reverse=True)
+        # 3) 吞没（prev, curr = i-1, i）
+        if i >= 1 and i < end_index:
+            prev_candle, curr_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
+            is_bull, score_bull = is_bullish_engulfing(prev_candle, curr_candle)
+            if is_bull:
+                kidx = i
+                time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
+                sig = {
+                    "signal_type": "看涨吞没",
+                    "score": score_bull,
+                    "time": time_val,
+                    "kline_index": kidx,
+                    "signal_close_price": curr_candle['close'],
+                    "stop_loss": round(curr_candle['low'], 4)
+                }
+                existing = best_signals_by_index.get(kidx)
+                if existing is None:
+                    best_signals_by_index[kidx] = sig
+                else:
+                    if signal_priority(sig['signal_type']) > signal_priority(existing['signal_type']) or \
+                       (signal_priority(sig['signal_type']) == signal_priority(existing['signal_type']) and sig['score'] > existing['score']):
+                        best_signals_by_index[kidx] = sig
 
+            is_bear, score_bear = is_bearish_engulfing(prev_candle, curr_candle)
+            if is_bear:
+                kidx = i
+                time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
+                sig = {
+                    "signal_type": "看跌吞没",
+                    "score": score_bear,
+                    "time": time_val,
+                    "kline_index": kidx,
+                    "signal_close_price": curr_candle['close'],
+                    "stop_loss": round(curr_candle['high'], 4)
+                }
+                existing = best_signals_by_index.get(kidx)
+                if existing is None:
+                    best_signals_by_index[kidx] = sig
+                else:
+                    if signal_priority(sig['signal_type']) > signal_priority(existing['signal_type']) or \
+                       (signal_priority(sig['signal_type']) == signal_priority(existing['signal_type']) and sig['score'] > existing['score']):
+                        best_signals_by_index[kidx] = sig
 
+        # 4) 分型（fractal） 放到最后（优先级最低）
+        is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
+        if is_frac and (i + 1) < end_index:
+            signal_candle = kline_data.iloc[i + 1]
+            kidx = i + 1
+            time_val = signal_candle.name.isoformat() if hasattr(signal_candle.name, 'isoformat') else str(signal_candle.name)
+            sig = {
+                "signal_type": type_frac,
+                "score": score_frac,
+                "time": time_val,
+                "kline_index": kidx,
+                "signal_close_price": signal_candle['close'],
+                "stop_loss": round(signal_candle['close'], 4)
+            }
+            existing = best_signals_by_index.get(kidx)
+            if existing is None:
+                best_signals_by_index[kidx] = sig
+            else:
+                if signal_priority(sig['signal_type']) > signal_priority(existing['signal_type']) or \
+                   (signal_priority(sig['signal_type']) == signal_priority(existing['signal_type']) and sig['score'] > existing['score']):
+                    best_signals_by_index[kidx] = sig
 
-
-
-
+    # 整理最终信号，按 kline_index 降序取最新 max_signals 个
+    all_signals = list(best_signals_by_index.values())
+    sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
+    return sorted_signals[:max_signals]
