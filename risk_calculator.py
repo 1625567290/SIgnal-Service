@@ -117,6 +117,7 @@ FX_RATES = {
 # 工具方法
 # ========================
 def get_contract_spec(instrument: str):
+    """返回某品种的合约规格（contract_size, precision）。"""
     return INSTRUMENTS_SPEC.get(instrument, {"contract_size": 100000, "precision": 5})
 
 def get_fx_rate(currency: str) -> float:
@@ -124,45 +125,65 @@ def get_fx_rate(currency: str) -> float:
 
 def parse_instrument_currency(instrument: str):
     """
-    根据品种字符串推断报价货币。
+    根据品种字符串推断报价货币（简化版）。
+    例如 'EURUSD' -> 'USD'；'XAUUSD' -> 'USD'。
     """
-    if len(instrument) == 6:  # 标准外汇对
+    if len(instrument) == 6:  # 标准外汇对如 EURUSD
         return instrument[3:]
     elif instrument.startswith("XAU") or instrument.startswith("XAG") or instrument.startswith("XPT") or instrument.startswith("XPD"):
         return instrument[3:]
     else:
         return "USD"
 
-# ========================
-# 主函数：仓位计算
-# ========================
 def calculate_position_size(equity: float, risk_percent: float,
                             entry_price: float, stop_loss_price: float,
                             instrument: str):
+    """
+    按“以损定仓”计算建议手数（standard lots）。
+    - equity: 账户权益（以账户货币计）
+    - risk_percent: 单笔交易风险占比（例如 0.02 表示 2%）
+    - entry_price, stop_loss_price: 价格（报价形式）
+    - instrument: 品种代码（如 'EURUSD','XAUUSD'）
+    返回：
+    - 若正常，返回 { "position_size_lots": float, "risk_amount": float }
+    - 若错误或不合理，返回包含 "error" 或 "warning" 的 dict
+    """
+    # 参数校验
+    if entry_price is None or stop_loss_price is None:
+        return {"error": "缺少 entry_price 或 stop_loss_price 参数。"}
+
+    try:
+        entry = float(entry_price)
+        stop = float(stop_loss_price)
+    except Exception as e:
+        return {"error": f"价格参数无法解析为数字: {e}"}
+
+    stop_loss_pips = abs(entry - stop)
+    if stop_loss_pips == 0:
+        return {"error": "止损距离为0，无法计算仓位。请检查止损/入场价格。"}
+
     spec = get_contract_spec(instrument)
     contract_size = spec["contract_size"]
-    precision = spec["precision"]
-
-    stop_loss_pips = abs(entry_price - stop_loss_price)
-    if stop_loss_pips == 0:
-        return {"error": "止损距离为0，无法计算仓位。"}
+    precision = spec.get("precision", 5)
 
     risk_amount = equity * risk_percent
-
-    pip_value_quote = contract_size * (10 ** -precision)
-
+    # 修正点：正确计算每手风险（以账户货币计）：
+    # trade_risk_per_lot = contract_size * price_diff * fx_rate
     quote_currency = parse_instrument_currency(instrument)
     fx_rate = get_fx_rate(quote_currency)
 
-    pip_value_account = pip_value_quote * fx_rate
+    trade_risk_per_lot = contract_size * stop_loss_pips * fx_rate
 
-    if stop_loss_pips * pip_value_account == 0:
-        return {"error": "点值为0，无法计算仓位。"}
+    if trade_risk_per_lot == 0:
+        return {"error": "每手风险计算为0，检查合约规格或价格精度设置。"}
 
-    position_size = risk_amount / (stop_loss_pips * pip_value_account)
+    position_size = risk_amount / trade_risk_per_lot
 
-    if position_size <= 0.01:  # 小于最小手数
-        return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置"}
+    # 如果 position_size 非常小，返回 warning（与原逻辑兼容）
+    if position_size <= 0.01:
+        return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置",
+                "position_size_lots": round(position_size, 6),
+                "risk_amount": round(risk_amount, 2)}
 
     return {
         "position_size_lots": round(position_size, 2),
@@ -170,16 +191,14 @@ def calculate_position_size(equity: float, risk_percent: float,
     }
 
 # ========================
-# 示例运行
+# 示例运行（保留，用于本地调试）
 # ========================
 if __name__ == "__main__":
-    # 假设用户账户信息
     user_account = {
         "equity": 5000.0,
         "risk_per_trade_percent": 0.02  # 2% 风险
     }
 
-    # 示例 1: 止损距离合理的情况
     trade_signal_ok = {
         "instrument": "XAUUSD",
         "entry_price": 2320.50,
@@ -197,31 +216,12 @@ if __name__ == "__main__":
     print(f"返回结果: {result_ok}")
     print("-" * 30)
 
-    # 示例 2: 止损距离过大
-    trade_signal_warn = {
-        "instrument": "XAUUSD",
-        "entry_price": 2320.50,
-        "stop_loss_price": 2305.50
-    }
-    print("--- 示例 2: 止损距离过大，超出风险承受范围 ---")
-    result_warn = calculate_position_size(
-        equity=user_account["equity"],
-        risk_percent=user_account["risk_per_trade_percent"],
-        entry_price=trade_signal_warn["entry_price"],
-        stop_loss_price=trade_signal_warn["stop_loss_price"],
-        instrument=trade_signal_warn["instrument"]
-    )
-    print(f"调用参数: {trade_signal_warn}")
-    print(f"返回结果: {result_warn}")
-    print("-" * 30)
-
-    # 示例 3: 止损距离为0
     trade_signal_zero_sl = {
-        "instrument": "XAUUSD",
-        "entry_price": 2320.50,
-        "stop_loss_price": 2320.50
+        "instrument": "EURUSD",
+        "entry_price": 1.1015,
+        "stop_loss_price": 1.1015
     }
-    print("--- 示例 3: 止损距离为0 ---")
+    print("--- 示例 2: 止损距离为0 ---")
     result_zero = calculate_position_size(
         equity=user_account["equity"],
         risk_percent=user_account["risk_per_trade_percent"],
