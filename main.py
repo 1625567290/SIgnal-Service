@@ -32,38 +32,55 @@ def calculate_risk_module(
         signal_info: dict, instrument_properties: dict
 ) -> dict:
     """
-    计算以损定仓的风险模块, 已新增最大亏损检查。
+    统一使用 risk_calculator.calculate_position_size 来计算仓位，
+    并把返回信息格式化为前端/报告使用的字段。
     """
     entry_price = signal_info.get("signal_close_price")
     stop_loss_price = signal_info.get("stop_loss")
+    instrument_name = instrument_properties.get("name", "UNKNOWN")
+
     if entry_price is None or stop_loss_price is None:
         return {"error": "信号信息缺少价格"}
 
-    stop_loss_distance_points = abs(entry_price - stop_loss_price)
-    if stop_loss_distance_points == 0:
-        return {"error": "止损距离为0"}
+    # 调用独立仓位计算函数（已修正）
+    try:
+        result = calculate_position_size(
+            equity=account_equity,
+            risk_percent=risk_ratio,
+            entry_price=entry_price,
+            stop_loss_price=stop_loss_price,
+            instrument=instrument_name
+        )
+    except Exception as e:
+        return {"error": f"仓位计算出错: {e}"}
 
-    max_risk_amount_currency = account_equity * risk_ratio
-    value_per_point = instrument_properties.get("value_per_point", 1.0)
-
-    trade_risk_per_unit = stop_loss_distance_points * value_per_point
-    if trade_risk_per_unit > max_risk_amount_currency:
+    # 如果外层返回 error/warning，直接透出
+    if "error" in result:
+        return {"error": result["error"]}
+    if "warning" in result:
+        # 将 warning 也返回给上层/前端，保留 position_size_lots 信息（若有）
         return {
-            "error": f"交易单手所需风险 ${trade_risk_per_unit:.2f}，已超过您预设的最大可亏损金额 ${max_risk_amount_currency:.2f}。"}
+            "warning": result.get("warning"),
+            "position_size_lots": result.get("position_size_lots", 0),
+            "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2)),
+            "entry_price": round(entry_price, 4),
+            "stop_loss_price": round(stop_loss_price, 4),
+            "take_profit_price": None
+        }
 
-    position_size = max_risk_amount_currency / trade_risk_per_unit
-
-    if "底分型" in signal_info['signal_type'] or "上破" in signal_info['signal_type']:
+    # 计算 take profit（1:1）
+    stop_loss_distance_points = abs(entry_price - stop_loss_price)
+    if ("底分型" in signal_info.get('signal_type', '')) or ("上破" in signal_info.get('signal_type', '')):
         take_profit_price = entry_price + stop_loss_distance_points
     else:
         take_profit_price = entry_price - stop_loss_distance_points
 
     return {
-        "position_size_lots": round(position_size, 2),
+        "position_size_lots": result.get("position_size_lots"),
         "entry_price": round(entry_price, 4),
         "stop_loss_price": round(stop_loss_price, 4),
         "take_profit_price": round(take_profit_price, 4),
-        "risk_per_trade_currency": round(max_risk_amount_currency, 2)  # 将最大风险金额也返回
+        "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2))
     }
 
 
