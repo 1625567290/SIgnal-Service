@@ -329,19 +329,7 @@ def scan_signals(
             })
 
         # -------------------------
-        # 2) 分型
-        is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac and i + 1 < end_index:  # 分型信号展示在i+1根K线
-            signal_candle = kline_data.iloc[i + 1]
-            stop_loss = signal_candle['close']
-            local_signals.append({
-                "signal_type": type_frac,
-                "score": score_frac,
-                "time": signal_candle.name.isoformat(),
-                "kline_index": i + 1,
-                "signal_close_price": signal_candle['close'],
-                "stop_loss": round(stop_loss, 4)
-            })
+       
 
         # -------------------------
         # 3) 吞没
@@ -394,6 +382,7 @@ def scan_signals(
 
     # 返回从新到旧顺序
     return signals_found[-max_signals:]
+
 
 
 
