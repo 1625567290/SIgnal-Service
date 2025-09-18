@@ -177,17 +177,26 @@ def post_kline_analysis(request: AnalysisRequest):
             _score_val = signal.get('score')
             _score_text = f"{_score_val:.1f}" if isinstance(_score_val, (int, float)) else "N/A"
 
+            # 对风险/价格等数值使用安全格式化，避免 None 触发格式化错误
+            _fmt2 = lambda x: f"{x:.2f}" if isinstance(x, (int, float)) else "N/A"
+            entry_txt = _fmt2(risk_info.get('entry_price'))
+            stop_txt = _fmt2(risk_info.get('stop_loss_price'))
+            tp_txt = _fmt2(risk_info.get('take_profit_price'))  # 可能为 None（例如 warning 分支）
+            risk_amt_txt = _fmt2(risk_info.get('risk_per_trade_currency'))
+            lots_val = risk_info.get('position_size_lots')
+            lots_txt = f"{lots_val}" if (lots_val is not None) else "N/A"
+
             analysis_report_md += f"""
 * **综合判断**: 信号评分 {_score_text}/10.0，构成潜在交易机会。
-* **信号维度**: 在 {signal['time']} 于价格 {risk_info['entry_price']:.2f} 附近出现 **{signal['signal_type']}**。
+* **信号维度**: 在 {signal['time']} 于价格 {entry_txt} 附近出现 **{signal['signal_type']}**。
 
 ---
 ##### **入场计划**
-* **最大可亏损金额**: 根据您的设置，本笔交易的最大风险金额为 **${risk_info['risk_per_trade_currency']:.2f}**。
-* **入场条件**: 在信号K线收盘价 **{risk_info['entry_price']:.2f}** 附近入场。
-* **仓位计算**: 基于最大风险金额，建议仓位为 **{risk_info['position_size_lots']}** 手。
-* **止损设置**: 设置在信号K线极值点 (价格: **{risk_info['stop_loss_price']:.2f}**)。
-* **止盈设置**: 初步目标设在1:1盈亏比位置 (价格: **{risk_info['take_profit_price']:.2f}**)。
+* **最大可亏损金额**: 根据您的设置，本笔交易的最大风险金额为 **${risk_amt_txt}**。
+* **入场条件**: 在信号K线收盘价 **{entry_txt}** 附近入场。
+* **仓位计算**: 基于最大风险金额，建议仓位为 **{lots_txt}** 手。
+* **止损设置**: 设置在信号K线极值点 (价格: **{stop_txt}**)。
+* **止盈设置**: 初步目标设在1:1盈亏比位置 (价格: **{tp_txt}**)。
 """  # FIX 1: 移除了此处的标准操作提醒
 
     kline_data_for_frontend = kline_df.reset_index().to_dict('records')
