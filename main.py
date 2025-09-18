@@ -173,8 +173,12 @@ def post_kline_analysis(request: AnalysisRequest):
                 analysis_report_md += f"* **入场计划**: **不可执行**\n* **原因**: {risk_info['error']}\n---"
                 continue
 
+            # 兼容无评分/空评分的信号（如某些分型）：显示为 N/A，避免格式化异常
+            _score_val = signal.get('score')
+            _score_text = f"{_score_val:.1f}" if isinstance(_score_val, (int, float)) else "N/A"
+
             analysis_report_md += f"""
-* **综合判断**: 信号评分 {signal['score']:.1f}/10.0，构成潜在交易机会。
+* **综合判断**: 信号评分 {_score_text}/10.0，构成潜在交易机会。
 * **信号维度**: 在 {signal['time']} 于价格 {risk_info['entry_price']:.2f} 附近出现 **{signal['signal_type']}**。
 
 ---
