@@ -42,7 +42,7 @@ def calculate_risk_module(
     if entry_price is None or stop_loss_price is None:
         return {"error": "信号信息缺少价格"}
 
-    # 调用独立仓位计算函数（已修正）
+    # 调用独立仓位计算函数
     try:
         result = calculate_position_size(
             equity=account_equity,
@@ -54,11 +54,10 @@ def calculate_risk_module(
     except Exception as e:
         return {"error": f"仓位计算出错: {e}"}
 
-    # 如果外层返回 error/warning，直接透出
+    # 直接透出 error / warning
     if "error" in result:
         return {"error": result["error"]}
     if "warning" in result:
-        # 将 warning 也返回给上层/前端，保留 position_size_lots 信息（若有）
         return {
             "warning": result.get("warning"),
             "position_size_lots": result.get("position_size_lots", 0),
@@ -68,35 +67,34 @@ def calculate_risk_module(
             "take_profit_price": None
         }
 
-    # 计算 R（止损距离）
+    # === 关键：计算多档“进攻目标”（1R/1.5R/2R） ===
     stop_loss_distance_points = abs(entry_price - stop_loss_price)
-
-    # 判定方向（用于确定加/减 R）
     is_long = any(kw in str(signal_info.get('signal_type', '')) for kw in ["底分型", "看涨", "上破"])
 
-    # 计算多档“进攻目标”
     if is_long:
-        tp_rr1   = entry_price + stop_loss_distance_points * 1.0
-        tp_rr15  = entry_price + stop_loss_distance_points * 1.5
-        tp_rr2   = entry_price + stop_loss_distance_points * 2.0
+        tp_rr1  = entry_price + stop_loss_distance_points * 1.0
+        tp_rr15 = entry_price + stop_loss_distance_points * 1.5
+        tp_rr2  = entry_price + stop_loss_distance_points * 2.0
     else:
-        tp_rr1   = entry_price - stop_loss_distance_points * 1.0
-        tp_rr15  = entry_price - stop_loss_distance_points * 1.5
-        tp_rr2   = entry_price - stop_loss_distance_points * 2.0
+        tp_rr1  = entry_price - stop_loss_distance_points * 1.0
+        tp_rr15 = entry_price - stop_loss_distance_points * 1.5
+        tp_rr2  = entry_price - stop_loss_distance_points * 2.0
 
     return {
         "position_size_lots": result.get("position_size_lots"),
         "entry_price": round(entry_price, 4),
         "stop_loss_price": round(stop_loss_price, 4),
-        # 保留原来的 1R 字段，兼容前端历史逻辑
+        # 保留原1R字段（兼容旧前端）
         "take_profit_price": round(tp_rr1, 4),
         "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2)),
-        # ✅ 新增：进攻目标（1R / 1.5R / 2R）
+        # 新增：进攻目标
         "attack_targets": {
             "rr1": round(tp_rr1, 4),
             "rr1_5": round(tp_rr15, 4),
             "rr2": round(tp_rr2, 4)
         }
+    }
+
 
 
 def _format_signals_sequentially(signals: list) -> list:
