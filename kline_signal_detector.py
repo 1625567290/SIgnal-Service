@@ -432,15 +432,24 @@ def scan_signals(
         is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
         if is_frac and (i + 1) < end_index:
             signal_candle = kline_data.iloc[i + 1]
+            middle_candle = kline_data.iloc[i] 
+    
             kidx = i + 1
             time_val = signal_candle.name.isoformat() if hasattr(signal_candle.name, 'isoformat') else str(signal_candle.name)
+
+            # 修改：按分型方向使用中间那根的极值止损
+            if "顶分型" in type_frac:
+                stop_loss_val = float(middle_candle['high'])
+            else:  # 底分型
+                stop_loss_val = float(middle_candle['low'])
+            
             sig = {
                 "signal_type": type_frac,
                 "score": score_frac,
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
-                "stop_loss": round(signal_candle['close'], 4)
+                "stop_loss": round(stop_loss_val, 4)
             }
             existing = best_signals_by_index.get(kidx)
             if existing is None:
@@ -454,3 +463,4 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
