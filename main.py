@@ -68,20 +68,35 @@ def calculate_risk_module(
             "take_profit_price": None
         }
 
-    # 计算 take profit（1:1）
+    # 计算 R（止损距离）
     stop_loss_distance_points = abs(entry_price - stop_loss_price)
-    if ("底分型" in signal_info.get('signal_type', '')) or ("上破" in signal_info.get('signal_type', '')):
-        take_profit_price = entry_price + stop_loss_distance_points
+
+    # 判定方向（用于确定加/减 R）
+    is_long = any(kw in str(signal_info.get('signal_type', '')) for kw in ["底分型", "看涨", "上破"])
+
+    # 计算多档“进攻目标”
+    if is_long:
+        tp_rr1   = entry_price + stop_loss_distance_points * 1.0
+        tp_rr15  = entry_price + stop_loss_distance_points * 1.5
+        tp_rr2   = entry_price + stop_loss_distance_points * 2.0
     else:
-        take_profit_price = entry_price - stop_loss_distance_points
+        tp_rr1   = entry_price - stop_loss_distance_points * 1.0
+        tp_rr15  = entry_price - stop_loss_distance_points * 1.5
+        tp_rr2   = entry_price - stop_loss_distance_points * 2.0
 
     return {
         "position_size_lots": result.get("position_size_lots"),
         "entry_price": round(entry_price, 4),
         "stop_loss_price": round(stop_loss_price, 4),
-        "take_profit_price": round(take_profit_price, 4),
-        "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2))
-    }
+        # 保留原来的 1R 字段，兼容前端历史逻辑
+        "take_profit_price": round(tp_rr1, 4),
+        "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2)),
+        # ✅ 新增：进攻目标（1R / 1.5R / 2R）
+        "attack_targets": {
+            "rr1": round(tp_rr1, 4),
+            "rr1_5": round(tp_rr15, 4),
+            "rr2": round(tp_rr2, 4)
+        }
 
 
 def _format_signals_sequentially(signals: list) -> list:
@@ -186,17 +201,27 @@ def post_kline_analysis(request: AnalysisRequest):
             lots_val = risk_info.get('position_size_lots')
             lots_txt = f"{lots_val}" if (lots_val is not None) else "N/A"
 
+            # 判定多空方向：用于“观察条件”文案
+            is_long = any(kw in str(signal.get('signal_type', '')) for kw in ["底分型", "看涨", "上破"])
+            observe_txt = "有效突破，存在多头机会" if is_long else "有效跌破，存在空头机会"
+
+            # 进攻目标（1R/1.5R/2R）
+            atk = risk_info.get('attack_targets', {})
+            tp_rr1  = _fmt2(atk.get('rr1'))
+            tp_rr15 = _fmt2(atk.get('rr1_5'))
+            tp_rr2  = _fmt2(atk.get('rr2'))
+          
             analysis_report_md += f"""
 * **综合判断**: 信号评分 {_score_text}/10.0，构成潜在交易机会。
 * **信号维度**: 在 {signal['time']} 于价格 {entry_txt} 附近出现 **{signal['signal_type']}**。
 
 ---
-##### **入场计划**
+##### **交易计划**
 * **最大可亏损金额**: 根据您的设置，本笔交易的最大风险金额为 **${risk_amt_txt}**。
-* **入场条件**: 在信号K线收盘价 **{entry_txt}** 附近入场。
+* **观察条件**: {observe_txt}
 * **仓位计算**: 基于最大风险金额，建议仓位为 **{lots_txt}** 手。
-* **止损设置**: 设置在信号K线极值点 (价格: **{stop_txt}**)。
-* **止盈设置**: 初步目标设在1:1盈亏比位置 (价格: **{tp_txt}**)。
+* **防守参考**: 设置在信号K线极值点 (价格: **{stop_txt}** )。
+* **进攻目标**: 目标1(1倍盈亏比): **{tp_rr1}**；目标2(1.5倍盈亏比): **{tp_rr15}**；目标3(2倍盈亏比): **{tp_rr2}**。
 """  # FIX 1: 移除了此处的标准操作提醒
 
     kline_data_for_frontend = kline_df.reset_index().to_dict('records')
