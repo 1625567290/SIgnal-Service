@@ -413,7 +413,7 @@ def scan_signals(
 
         # 4) 分型（fractal） 放到最后（优先级最低）
         is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac and (i + 1) <= end_index:
+        if is_frac and (i + 1) < end_index:
             signal_candle = kline_data.iloc[i + 1]
             middle_candle = kline_data.iloc[i] 
     
@@ -446,6 +446,7 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
 
 
 
