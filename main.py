@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from collections import defaultdict
 
 from kline_signal_detector import scan_signals
-from supertrend import classify_latest_supertrend
+from supertrend import classify_latest_supertrend_tradingview as classify_latest_supertrend
 from risk_calculator import calculate_position_size
 from pydantic import BaseModel
 from typing import List
