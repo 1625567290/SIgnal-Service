@@ -312,7 +312,7 @@ def scan_signals(
         start_index = max(0, len(kline_data) - signal_window)
 
     end_index = len(kline_data) - 1  # exclude last (正在形成)
-    last_closed_idx = len(kline_data) - 2  # 如果最后一根是正在形成的，这就是最后一个已完成 candle 的索引
+   
     
     # 用 dict 按 kline_index 存储最优信号（处理同一根K线多信号的问题）
     best_signals_by_index: dict[int, dict] = {}
@@ -413,7 +413,7 @@ def scan_signals(
 
         # 4) 分型（fractal） 放到最后（优先级最低）
         is_frac, type_frac, score_frac = analyze_fractal_pattern(kline_data, i, atr_series)
-        if is_frac and (i + 1) < end_index:
+        if is_frac and (i + 1) <= end_index:
             signal_candle = kline_data.iloc[i + 1]
             middle_candle = kline_data.iloc[i] 
     
@@ -446,5 +446,6 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
 
 
