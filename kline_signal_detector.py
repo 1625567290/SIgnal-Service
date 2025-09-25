@@ -39,13 +39,6 @@ def is_bullish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
     prev_body_range = prev_candle['open'] - prev_candle['close']  # prev bearish: positive
     curr_body_range = curr_candle['close'] - curr_candle['open']  # curr bullish: positive
 
-    # 基本最小波幅过滤
-    min_wave_size_threshold = 0.5
-    if curr_candle['high'] - curr_candle['low'] < min_wave_size_threshold:
-        return False, 0.0
-
-    if prev_body_range <= 0.001:
-        return False, 0.0
 
     curr_range = curr_candle['high'] - curr_candle['low']
     prev_range = prev_candle['high'] - prev_candle['low']
@@ -108,13 +101,6 @@ def is_bearish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
 
     prev_body_range = prev_candle['close'] - prev_candle['open']  # prev bullish: positive
     curr_body_range = curr_candle['open'] - curr_candle['close']  # curr bearish: positive
-
-    min_wave_size_threshold = 0.5
-    if curr_candle['high'] - curr_candle['low'] < min_wave_size_threshold:
-        return False, 0.0
-
-    if prev_body_range <= 0.001:
-        return False, 0.0
 
     curr_range = curr_candle['high'] - curr_candle['low']
     prev_range = prev_candle['high'] - prev_candle['low']
@@ -180,14 +166,10 @@ def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
     wick_ratio_threshold = 2 / 3
 
     body_ratio = body / total_range
-    body_ratio_threshold = 0.4
-
-    min_total_range = 1.0
-    if total_range < min_total_range:
-        return False, 0.0, ""
+    body_ratio_threshold = 0.1
 
     wick_balance_ratio = longest_wick / (shortest_wick + 0.001)
-    min_wick_balance_ratio = 2.0
+    min_wick_balance_ratio = 1.6
 
     is_a_pinbar = (longest_wick_ratio >= wick_ratio_threshold and
                    body_ratio <= body_ratio_threshold and
@@ -256,7 +238,7 @@ def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd
     修改要求：只需要影线包含（mother.h >= inside.h && mother.l <= inside.l），取消实体包含检查。
     返回： (是否, 名称, 突破 kline index, score)
     """
-    if i < 1 or i >= len(kline_data) - 3:
+    if i < 1 or i > len(kline_data) - 2:
         return False, "", -1, 0.0
 
     mother_candle, inside_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
@@ -330,7 +312,8 @@ def scan_signals(
         start_index = max(0, len(kline_data) - signal_window)
 
     end_index = len(kline_data) - 1  # exclude last (正在形成)
-
+    last_closed_idx = len(kline_data) - 2  # 如果最后一根是正在形成的，这就是最后一个已完成 candle 的索引
+    
     # 用 dict 按 kline_index 存储最优信号（处理同一根K线多信号的问题）
     best_signals_by_index: dict[int, dict] = {}
 
@@ -338,7 +321,7 @@ def scan_signals(
     for i in range(start_index, end_index):
         # 检测顺序：Pinbar -> 孕线 -> 吞没 -> 分型
         # 1) Pinbar (基于当前 i)
-        if i < end_index:
+        if i <= end_index:
             candle = kline_data.iloc[i]
             is_pin, score_pin, pin_type = is_pinbar(candle)
             if is_pin:
@@ -364,7 +347,7 @@ def scan_signals(
 
         # 2) 孕线突破（inside bar breakout）
         is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
-        if is_ib and (breakout_idx < end_index):
+        if is_ib and (breakout_idx <= end_index):
             signal_candle = kline_data.iloc[breakout_idx]
             kidx = breakout_idx
             time_val = signal_candle.name.isoformat() if hasattr(signal_candle.name, 'isoformat') else str(signal_candle.name)
@@ -386,7 +369,7 @@ def scan_signals(
                     best_signals_by_index[kidx] = sig
 
         # 3) 吞没（prev, curr = i-1, i）
-        if i >= 1 and i < end_index:
+        if i >= 1 and i <= end_index:
             prev_candle, curr_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
             is_bull, score_bull = is_bullish_engulfing(prev_candle, curr_candle)
             if is_bull:
@@ -463,4 +446,5 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
 
