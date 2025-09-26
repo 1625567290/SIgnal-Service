@@ -145,58 +145,40 @@ def is_bearish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
 # ----------------------------
 # Pinbar (unchanged, kept as-is)
 # ----------------------------
-def is_pinbar(candle: pd.Series) -> tuple[bool, float, str]:
+def is_pinbar(candle: pd.Series):
     """
-    判断是否为Pinbar形态，并返回信号强度评分和具体Pinbar类型。
-    标准：最长影线 >= 2/3 总波幅，实体 <= 40%，最长影线至少是短影线的2倍
+    Pinbar 判定（按新规则）：
+    - 取上影线 = high - max(open, close)
+    - 取下影线 = min(open, close) - low
+    - 只要 max(上影线, 下影线) >= 2/3 * (high - low) 即判定为 Pinbar
+    返回: (is_pinbar: bool, score: float, pinbar_type: str)
     """
-    body = abs(candle['close'] - candle['open'])
-    total_range = candle['high'] - candle['low']
-
-    if total_range == 0:
+    high, low, open_, close = candle['high'], candle['low'], candle['open'], candle['close']
+    total = high - low
+    if total <= 0:
         return False, 0.0, ""
 
-    upper_wick = candle['high'] - max(candle['close'], candle['open'])
-    lower_wick = min(candle['close'], candle['open']) - candle['low']
+    up_wick = high - max(open_, close)
+    dn_wick = min(open_, close) - low
+    longest = max(up_wick, dn_wick)
 
-    longest_wick = max(upper_wick, lower_wick)
-    shortest_wick = min(upper_wick, lower_wick)
+    # 阈值：2/3
+    is_pin = (longest >= (2.0 / 3.0) * total)
 
-    longest_wick_ratio = longest_wick / total_range
-    wick_ratio_threshold = 2 / 3
+    if not is_pin:
+        return False, 0.0, ""
 
-    body_ratio = body / total_range
-    body_ratio_threshold = 0.1
+    # 类型：上影更长→看跌Pinbar；下影更长→看涨Pinbar
+    pinbar_type = "看跌Pinbar" if up_wick >= dn_wick else "看涨Pinbar"
 
-    wick_balance_ratio = longest_wick / (shortest_wick + 0.001)
-    min_wick_balance_ratio = 1.6
+    # 简单评分：长影越接近 100% 越高，但不改变字段名，且范围仍控制在 0~10
+    # （保持与现有“score”字段兼容；如果项目不依赖该分值，可忽略）
+    ratio = longest / (total + 1e-9)  # 0.66 ~ 1.0
+    score = 6.0 + (ratio - 2.0/3.0) * 12.0   # 2/3 → 6分，1.0 → 10分（线性）
+    score = round(max(0.0, min(10.0, score)), 2)
 
-    is_a_pinbar = (longest_wick_ratio >= wick_ratio_threshold and
-                   body_ratio <= body_ratio_threshold and
-                   wick_balance_ratio >= min_wick_balance_ratio)
+    return True, score, pinbar_type
 
-    score = 0.0
-    pinbar_type = ""
-
-    if is_a_pinbar:
-        score = 5.0
-        score += min(4.0, (longest_wick_ratio - wick_ratio_threshold) * 10 / (0.9 - wick_ratio_threshold))
-        score += min(2.0, (body_ratio_threshold - body_ratio) * 10 / (body_ratio_threshold - 0.1))
-        if longest_wick_ratio >= 0.90:
-            score += 2.0
-
-        if upper_wick < lower_wick:
-            pinbar_type = "看涨Pinbar"
-            if candle['close'] > candle['open']:
-                score += 0.5
-        else:
-            pinbar_type = "看跌Pinbar"
-            if candle['close'] < candle['open']:
-                score += 0.5
-
-        score = round(min(10.0, max(0.0, score)), 2)
-
-    return is_a_pinbar, score, pinbar_type
 
 # ----------------------------
 # Fractal (unchanged except small cleanup)
@@ -243,44 +225,54 @@ def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Ser
 # ----------------------------
 # Inside Bar Breakout (修改：**取消实体包含**，仅影线被包住)
 # ----------------------------
-def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd.Series) -> tuple[bool, str, int, float]:
+def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd.Series):
     """
-    原逻辑：要求影线和实体都被包住（较严格）
-    修改要求：只需要影线包含（mother.h >= inside.h && mother.l <= inside.l），取消实体包含检查。
-    返回： (是否, 名称, 突破 kline index, score)
+    孕线（inside bar）+ 突破识别：
+    - inside 根是 i，mother 根是 i-1
+    - 未来最多 3 根寻找突破
+    - 突破根必须 ≤ last_valid_idx（排除最后一根未收线K）
+    返回: (ok: bool, name: str, breakout_idx: int, score: float)
     """
-    if i < 1 or i > len(kline_data) - 2:
+    n = len(kline_data)
+    if i < 1 or n < 3:
         return False, "", -1, 0.0
 
-    mother_candle, inside_candle = kline_data.iloc[i - 1], kline_data.iloc[i]
+    last_valid_idx = n - 2  # 最后一根不参与任何识别
 
-    # 仅影线包含
-    is_wick_inside = (mother_candle['high'] >= inside_candle['high']) and (mother_candle['low'] <= inside_candle['low'])
-    if not is_wick_inside:
+    mother = kline_data.iloc[i - 1]
+    inside = kline_data.iloc[i]
+
+    # 仅影线包含（常见inside定义）
+    if not ((mother['high'] >= inside['high']) and (mother['low'] <= inside['low'])):
         return False, "", -1, 0.0
 
-    # 在未来 3 根 K 内寻找突破
+    # 未来最多 3 根找突破，但突破根不能是最后一根
     for j in range(1, 4):
-        if i + j >= len(kline_data):
+        bidx = i + j
+        if bidx > last_valid_idx:
             break
-        breakout_candle = kline_data.iloc[i + j]
-        is_up_break = breakout_candle['close'] > inside_candle['high']
-        is_down_break = breakout_candle['close'] < inside_candle['low']
-        if is_up_break or is_down_break:
-            quality_tags_count = 0
-            mother_range = (mother_candle['high'] - mother_candle['low'])
-            if (i - 1) >= 0 and (mother_range > 0) and (atr_series.iloc[i - 1] > 0) and (mother_range > atr_series.iloc[i - 1]):
-                quality_tags_count += 1
-            breakout_body = abs(breakout_candle['close'] - breakout_candle['open'])
-            breakout_range = breakout_candle['high'] - breakout_candle['low']
-            if breakout_range > 0 and (breakout_body / breakout_range) >= 0.7:
-                quality_tags_count += 1
 
-            base_name = "孕线上破" if is_up_break else "孕线下破"
-            score = round(min(10.0, max(0.0, 6.5 + quality_tags_count * 1.5)), 2)
-            return True, base_name, i + j, score
+        b = kline_data.iloc[bidx]
+        up_break = b['close'] > inside['high']
+        dn_break = b['close'] < inside['low']
+
+        if up_break or dn_break:
+            # 简易质量评分（保留 score 字段形态，兼容你现有结构）
+            quality = 0
+            mother_range = mother['high'] - mother['low']
+            atr_ref = atr_series.iloc[i - 1] if (i - 1) < len(atr_series) else 0.0
+            if mother_range > 0 and atr_ref > 0 and mother_range > atr_ref:
+                quality += 1
+            b_body = abs(b['close'] - b['open'])
+            b_range = b['high'] - b['low']
+            if b_range > 0 and (b_body / b_range) >= 0.7:
+                quality += 1
+            name = "孕线上破" if up_break else "孕线下破"
+            score = round(min(10.0, max(0.0, 6.5 + quality * 1.5)), 2)
+            return True, name, bidx, score
 
     return False, "", -1, 0.0
+
 
 # ----------------------------
 # Priority helper
@@ -317,6 +309,10 @@ def scan_signals(
 
     atr_series = calculate_atr(kline_data, period=period_atr)
 
+    n = len(kline_data)
+    last_valid_idx = n - 2  # 统一：最后一根未收线K（索引 n-1）不参与任何识别
+
+
     # 回溯起点
     start_index = 0
     if signal_window is not None and signal_window > 0:
@@ -329,7 +325,7 @@ def scan_signals(
     best_signals_by_index: dict[int, dict] = {}
 
     # 正向扫描（旧 -> 新）
-    for i in range(start_index, end_index):
+    for i in range(start_index, last_valid_idx + 1):
         # 检测顺序：Pinbar -> 孕线 -> 吞没 -> 分型
         # 1) Pinbar (基于当前 i)
         if i <= end_index:
@@ -358,7 +354,7 @@ def scan_signals(
 
         # 2) 孕线突破（inside bar breakout）
         is_ib, type_ib, breakout_idx, score_ib = analyze_inside_bar_breakout(kline_data, i, atr_series)
-        if is_ib and (breakout_idx <= end_index):
+        if is_ib and (breakout_idx <= last_valid_idx):
             signal_candle = kline_data.iloc[breakout_idx]
             kidx = breakout_idx
             time_val = signal_candle.name.isoformat() if hasattr(signal_candle.name, 'isoformat') else str(signal_candle.name)
@@ -457,6 +453,7 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
 
 
 
