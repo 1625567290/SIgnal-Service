@@ -340,6 +340,7 @@ def scan_signals(
                 time_val = candle.name.isoformat() if hasattr(candle.name, 'isoformat') else str(candle.name)
                 sig = {
                     "signal_type": pin_type,
+                    "score": score_pin,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": candle['close'],
@@ -364,6 +365,7 @@ def scan_signals(
             stop_loss = (kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high'])
             sig = {
                 "signal_type": type_ib,
+                "score": score_ib,
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
@@ -386,6 +388,7 @@ def scan_signals(
                 time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
                 sig = {
                     "signal_type": "看涨吞没",
+                    "score": score_bull,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
@@ -405,6 +408,7 @@ def scan_signals(
                 time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
                 sig = {
                     "signal_type": "看跌吞没",
+                    "score": score_bear,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
@@ -435,6 +439,7 @@ def scan_signals(
             
             sig = {
                 "signal_type": type_frac,
+                "score": score_frac,
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
