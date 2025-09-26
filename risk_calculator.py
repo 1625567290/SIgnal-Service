@@ -182,12 +182,12 @@ def calculate_position_size(equity: float, risk_percent: float,
     # 如果 position_size 非常小，返回 warning（与原逻辑兼容）
     if position_size <= 0.01:
         return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置",
-                "position_size_lots": round(position_size, 6),
-                "risk_amount": round(risk_amount, 2)}
+                "position_size_lots": position_size,
+                "risk_amount": risk_amount}
 
     return {
-        "position_size_lots": round(position_size, 2),
-        "risk_amount": round(risk_amount, 2)
+        "position_size_lots": position_size,
+        "risk_amount": risk_amount
     }
 
 # ========================

@@ -85,7 +85,7 @@ def is_bullish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
         if curr_candle['close'] > prev_candle['high'] * 1.002:
             score += 1.0
 
-        score = round(min(10.0, max(0.0, score)), 2)
+        score = min(10.0, max(0.0, score))
 
     return is_engulfing, score
 
@@ -138,7 +138,7 @@ def is_bearish_engulfing(prev_candle: pd.Series, curr_candle: pd.Series) -> tupl
         score += min(1.0, max(0.0, (range_ratio - 1.1) * 10 / 0.7))
         if curr_candle['close'] < prev_candle['low'] * 0.998:
             score += 1.0
-        score = round(min(10.0, max(0.0, score)), 2)
+        score = min(10.0, max(0.0, score))
 
     return is_engulfing, score
 
@@ -175,7 +175,7 @@ def is_pinbar(candle: pd.Series):
     # （保持与现有“score”字段兼容；如果项目不依赖该分值，可忽略）
     ratio = longest / (total + 1e-9)  # 0.66 ~ 1.0
     score = 6.0 + (ratio - 2.0/3.0) * 12.0   # 2/3 → 6分，1.0 → 10分（线性）
-    score = round(max(0.0, min(10.0, score)), 2)
+    score = max(0.0, min(10.0, score))
 
     return True, score, pinbar_type
 
@@ -218,7 +218,7 @@ def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Ser
         quality_tags_count += 1
 
     base_name = "顶分型" if is_top_fractal else "底分型"
-    score = round(min(10.0, max(0.0, 7.0 + quality_tags_count * 1.5)), 2)
+    score = min(10.0, max(0.0, 7.0 + quality_tags_count * 1.5))
 
     return True, base_name, score
 
@@ -268,7 +268,7 @@ def analyze_inside_bar_breakout(kline_data: pd.DataFrame, i: int, atr_series: pd
             if b_range > 0 and (b_body / b_range) >= 0.7:
                 quality += 1
             name = "孕线上破" if up_break else "孕线下破"
-            score = round(min(10.0, max(0.0, 6.5 + quality * 1.5)), 2)
+            score = min(10.0, max(0.0, 6.5 + quality * 1.5))
             return True, name, bidx, score
 
     return False, "", -1, 0.0
@@ -340,7 +340,7 @@ def scan_signals(
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": candle['close'],
-                    "stop_loss": round(candle['low'] if "看涨" in pin_type else candle['high'], 4)
+                    "stop_loss": candle['low'] if "看涨" in pin_type else candle['high']
                 }
                 # 合并到 best_signals_by_index
                 existing = best_signals_by_index.get(kidx)
@@ -365,7 +365,7 @@ def scan_signals(
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
-                "stop_loss": round(stop_loss, 4)
+                "stop_loss": stop_loss
             }
             existing = best_signals_by_index.get(kidx)
             if existing is None:
@@ -388,7 +388,7 @@ def scan_signals(
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
-                    "stop_loss": round(curr_candle['low'], 4)
+                    "stop_loss": curr_candle['low']
                 }
                 existing = best_signals_by_index.get(kidx)
                 if existing is None:
@@ -408,7 +408,7 @@ def scan_signals(
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
-                    "stop_loss": round(curr_candle['high'], 4)
+                    "stop_loss": curr_candle['high']
                 }
                 existing = best_signals_by_index.get(kidx)
                 if existing is None:
@@ -439,7 +439,7 @@ def scan_signals(
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
-                "stop_loss": round(stop_loss_val, 4)
+                "stop_loss": stop_loss_val
             }
             existing = best_signals_by_index.get(kidx)
             if existing is None:

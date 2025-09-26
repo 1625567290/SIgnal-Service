@@ -102,9 +102,9 @@ resistance_levels, support_levels, bollinger_bands = calculate_key_levels(df_tes
 # 打印文本结果
 print("=== 关键水平位计算结果 ===")
 last_price = df_test['close'].iloc[-1]
-print(f"最新的收盘价: {last_price:.2f}")
-print(f"计算出的阻力位: {[round(r, 2) for r in resistance_levels]}")
-print(f"计算出的支撑位: {[round(s, 2) for s in support_levels]}")
+print(f"最新的收盘价: {last_price}")
+print(f"计算出的阻力位: {resistance_levels}")
+print(f"计算出的支撑位: {support_levels}")
 
 # ===============================================================
 # ===== 3. 使用mplfinance绘图 =====

@@ -61,9 +61,9 @@ def calculate_risk_module(
         return {
             "warning": result.get("warning"),
             "position_size_lots": result.get("position_size_lots", 0),
-            "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2)),
-            "entry_price": round(entry_price, 4),
-            "stop_loss_price": round(stop_loss_price, 4),
+            "risk_per_trade_currency": result.get("risk_amount", account_equity * risk_ratio),
+            "entry_price": entry_price,
+            "stop_loss_price": stop_loss_price,
             "take_profit_price": None
         }
 
@@ -82,16 +82,16 @@ def calculate_risk_module(
 
     return {
         "position_size_lots": result.get("position_size_lots"),
-        "entry_price": round(entry_price, 4),
-        "stop_loss_price": round(stop_loss_price, 4),
+        "entry_price": entry_price,
+        "stop_loss_price": stop_loss_price,
         # 保留原1R字段（兼容旧前端）
-        "take_profit_price": round(tp_rr1, 4),
-        "risk_per_trade_currency": result.get("risk_amount", round(account_equity * risk_ratio, 2)),
+        "take_profit_price": tp_rr1,
+        "risk_per_trade_currency": result.get("risk_amount", account_equity * risk_ratio),
         # 新增：进攻目标
         "attack_targets": {
-            "rr1": round(tp_rr1, 4),
-            "rr1_5": round(tp_rr15, 4),
-            "rr2": round(tp_rr2, 4)
+            "rr1": tp_rr1,
+            "rr1_5": tp_rr15,
+            "rr2": tp_rr2
         }
     }
 
@@ -164,9 +164,9 @@ def post_kline_analysis(request: AnalysisRequest):
 
         # FIX 4: 在终端输出最大可亏损金额
         if "error" not in risk_module:
-            print(f"信号 {signal['signal_type']}: 账户资金 ${user_inputs['account_equity']:.2f}, "
+            print(f"信号 {signal['signal_type']}: 账户资金 ${user_inputs['account_equity']}, "
                   f"风险比例 {user_inputs['risk_ratio'] * 100}%, "
-                  f"最大可亏损金额为 ${risk_module['risk_per_trade_currency']:.2f}")
+                  f"最大可亏损金额为 ${risk_module['risk_per_trade_currency']}")
 
         signals_with_risk_module.append(signal)
 
@@ -188,10 +188,10 @@ def post_kline_analysis(request: AnalysisRequest):
 
             # 兼容无评分/空评分的信号（如某些分型）：显示为 N/A，避免格式化异常
             _score_val = signal.get('score')
-            _score_text = f"{_score_val:.1f}" if isinstance(_score_val, (int, float)) else "N/A"
+            _score_text = f"{_score_val}" if isinstance(_score_val, (int, float)) else "N/A"
 
             # 对风险/价格等数值使用安全格式化，避免 None 触发格式化错误
-            _fmt2 = lambda x: f"{x:.2f}" if isinstance(x, (int, float)) else "N/A"
+            _fmt2 = lambda x: f"{x}" if isinstance(x, (int, float)) else "N/A"
             entry_txt = _fmt2(risk_info.get('entry_price'))
             stop_txt = _fmt2(risk_info.get('stop_loss_price'))
             tp_txt = _fmt2(risk_info.get('take_profit_price'))  # 可能为 None（例如 warning 分支）
@@ -302,7 +302,7 @@ def post_trend_radar(request: SupertrendRequest):
 
 #### **趋势判断结果**
 - **综合判断**: {cn_map.get(result['trend_label'], result['trend_label'])}
-- **最新收盘价**: {result['latest_close']:.4f}
+- **最新收盘价**: {result['latest_close']}
 - **上轨/下轨**: {result['upper_band']} / {result['lower_band']}
 """
 
@@ -384,12 +384,12 @@ def calculate_support_resistance(df: pd.DataFrame, bb_period: int = 60) -> dict:
     valid_support = sorted([s for s in support_levels if s < current_price], reverse=True)[:3]
     
     return {
-        "current_price": round(current_price, 2),
-        "resistance_levels": [round(r, 2) for r in valid_resistance],
-        "support_levels": [round(s, 2) for s in valid_support],
-        "bollinger_upper": round(upper_band.iloc[-1], 2) if not pd.isna(upper_band.iloc[-1]) else None,
-        "bollinger_lower": round(lower_band.iloc[-1], 2) if not pd.isna(lower_band.iloc[-1]) else None,
-        "bollinger_middle": round(bb_mean.iloc[-1], 2) if not pd.isna(bb_mean.iloc[-1]) else None
+        "current_price": current_price,
+        "resistance_levels": valid_resistance,
+        "support_levels": valid_support,
+        "bollinger_upper": upper_band.iloc[-1] if not pd.isna(upper_band.iloc[-1]) else None,
+        "bollinger_lower": lower_band.iloc[-1] if not pd.isna(lower_band.iloc[-1]) else None,
+        "bollinger_middle": bb_mean.iloc[-1] if not pd.isna(bb_mean.iloc[-1]) else None
     }
 
 
@@ -435,10 +435,10 @@ def post_support_resistance(request: SupportResistanceRequest):
                 res2 = y_close + 0.886 * last_atr5
                 result["new_high_resistance_from_yesterday_close"] = {
                     "atr_period": 5,
-                    "yesterday_close": round(y_close, 4),
-                    "atr": round(last_atr5, 4),
-                    "resistance_level_1": round(res1, 4),
-                    "resistance_level_2": round(res2, 4)
+                    "yesterday_close": y_close,
+                    "atr": last_atr5,
+                    "resistance_level_1": res1,
+                    "resistance_level_2": res2
                 }
             else:
                 result["new_high_resistance_from_yesterday_close"] = {"error": "ATR(5) 计算为 NaN"}
