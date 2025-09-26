@@ -206,10 +206,21 @@ def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Ser
         return False, "", 0.0
     left_candle, middle_candle, right_candle = kline_data.iloc[i - 1], kline_data.iloc[i], kline_data.iloc[i + 1]
 
-    is_top_fractal = (middle_candle['high'] > left_candle['high'] and middle_candle['high'] > right_candle['high']) and \
-                     (middle_candle['low'] > left_candle['low'] and middle_candle['low'] > right_candle['low'])
-    is_bottom_fractal = (middle_candle['low'] < left_candle['low'] and middle_candle['low'] < right_candle['low']) and \
-                        (middle_candle['high'] < left_candle['high'] and middle_candle['high'] < right_candle['high'])
+     is_top_fractal = (
+        (middle_candle["high"] > left_candle["high"])
+        and (middle_candle["high"] > right_candle["high"])
+        and (middle_candle["low"] > left_candle["low"])
+        and (middle_candle["low"] > right_candle["low"])
+        and (right_candle["close"] < right_candle["open"])  # 顶分型要求右边是阴线
+    )
+
+    is_bottom_fractal = (
+        (middle_candle["low"] < left_candle["low"])
+        and (middle_candle["low"] < right_candle["low"])
+        and (middle_candle["high"] < left_candle["high"])
+        and (middle_candle["high"] < right_candle["high"])
+        and (right_candle["close"] > right_candle["open"])  # 底分型要求右边是阳线
+    )
 
     if not (is_top_fractal or is_bottom_fractal):
         return False, "", 0.0
@@ -329,7 +340,6 @@ def scan_signals(
                 time_val = candle.name.isoformat() if hasattr(candle.name, 'isoformat') else str(candle.name)
                 sig = {
                     "signal_type": pin_type,
-                    "score": score_pin,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": candle['close'],
@@ -354,7 +364,6 @@ def scan_signals(
             stop_loss = (kline_data.iloc[i]['low'] if "上破" in type_ib else kline_data.iloc[i]['high'])
             sig = {
                 "signal_type": type_ib,
-                "score": score_ib,
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
@@ -377,7 +386,6 @@ def scan_signals(
                 time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
                 sig = {
                     "signal_type": "看涨吞没",
-                    "score": score_bull,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
@@ -397,7 +405,6 @@ def scan_signals(
                 time_val = curr_candle.name.isoformat() if hasattr(curr_candle.name, 'isoformat') else str(curr_candle.name)
                 sig = {
                     "signal_type": "看跌吞没",
-                    "score": score_bear,
                     "time": time_val,
                     "kline_index": kidx,
                     "signal_close_price": curr_candle['close'],
@@ -428,7 +435,6 @@ def scan_signals(
             
             sig = {
                 "signal_type": type_frac,
-                "score": score_frac,
                 "time": time_val,
                 "kline_index": kidx,
                 "signal_close_price": signal_candle['close'],
@@ -446,6 +452,7 @@ def scan_signals(
     all_signals = list(best_signals_by_index.values())
     sorted_signals = sorted(all_signals, key=lambda x: x['kline_index'], reverse=True)
     return sorted_signals[:max_signals]
+
 
 
 
