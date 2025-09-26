@@ -206,7 +206,7 @@ def analyze_fractal_pattern(kline_data: pd.DataFrame, i: int, atr_series: pd.Ser
         return False, "", 0.0
     left_candle, middle_candle, right_candle = kline_data.iloc[i - 1], kline_data.iloc[i], kline_data.iloc[i + 1]
 
-     is_top_fractal = (
+    is_top_fractal = (
         (middle_candle["high"] > left_candle["high"])
         and (middle_candle["high"] > right_candle["high"])
         and (middle_candle["low"] > left_candle["low"])
