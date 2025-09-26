@@ -163,7 +163,7 @@ def is_pinbar(candle: pd.Series):
     longest = max(up_wick, dn_wick)
 
     # 阈值：2/3
-    is_pin = (longest >= (5.0 / 100.0) * total)
+    is_pin = (longest >= (2.0 / 3.0) * total)
 
     if not is_pin:
         return False, 0.0, ""
