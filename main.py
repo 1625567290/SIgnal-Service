@@ -165,8 +165,9 @@ def post_kline_analysis(request: AnalysisRequest):
 
         # FIX 4: 在终端输出最大可亏损金额
         if "error" not in risk_module:
+            risk_pct = smart_round_by_type(user_inputs['risk_ratio'] * 100, 'percentage', [user_inputs['account_equity']])
             print(f"信号 {signal['signal_type']}: 账户资金 ${format_number(user_inputs['account_equity'])}, "
-                  f"风险比例 {format_number(user_inputs['risk_ratio'] * 100)}%, "
+                  f"风险比例 {risk_pct:.2f}%, "
                   f"最大可亏损金额为 ${format_number(risk_module['risk_per_trade_currency'])}")
 
         signals_with_risk_module.append(signal)
@@ -462,13 +463,17 @@ def post_support_resistance(request: SupportResistanceRequest):
     
     for i, resistance in enumerate(result['resistance_levels'], 1):
         distance = ((resistance - result['current_price']) / result['current_price']) * 100
-        sr_report += f"- **阻力位{i}**: ${resistance} (距离当前价格 +{distance:.1f}%)\n"
+        # 使用精度控制的涨跌幅
+        distance_rounded = smart_round_by_type(distance, 'percentage', [result['current_price']])
+        sr_report += f"- **阻力位{i}**: ${resistance} (距离当前价格 +{distance_rounded:.2f}%)\n"
     
     sr_report += "\n#### **关键支撑位**\n"
     
     for i, support in enumerate(result['support_levels'], 1):
         distance = ((result['current_price'] - support) / result['current_price']) * 100
-        sr_report += f"- **支撑位{i}**: ${support} (距离当前价格 -{distance:.1f}%)\n"
+        # 使用精度控制的涨跌幅
+        distance_rounded = smart_round_by_type(distance, 'percentage', [result['current_price']])
+        sr_report += f"- **支撑位{i}**: ${support} (距离当前价格 -{distance_rounded:.2f}%)\n"
     
     # 新增：展示基于 ATR(5) 的新高阻力位
     nh = result.get("new_high_resistance_from_yesterday_close", {})
