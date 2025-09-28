@@ -1,6 +1,7 @@
 # risk_calculator_api.py
 
 import math
+from precision_utils import smart_round_by_type
 
 # ========================
 # 品种合约规模与精度
@@ -182,12 +183,12 @@ def calculate_position_size(equity: float, risk_percent: float,
     # 如果 position_size 非常小，返回 warning（与原逻辑兼容）
     if position_size <= 0.01:
         return {"warning": "温馨提醒：本次分析具备机会。但是您所设置的仓位参数不满足此次机会，注意仓位参数设置",
-                "position_size_lots": position_size,
-                "risk_amount": risk_amount}
+                "position_size_lots": smart_round_by_type(position_size, 'ratio', [entry, stop]),
+                "risk_amount": smart_round_by_type(risk_amount, 'currency', [equity])}
 
     return {
-        "position_size_lots": position_size,
-        "risk_amount": risk_amount
+        "position_size_lots": smart_round_by_type(position_size, 'ratio', [entry, stop]),
+        "risk_amount": smart_round_by_type(risk_amount, 'currency', [equity])
     }
 
 # ========================
